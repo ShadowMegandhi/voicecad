@@ -151,6 +151,22 @@ server.registerTool('select_object', {
   inputSchema: z.strictObject({ target: z.string().min(1).describe('Object name or ID.') }),
 }, ({ target: t }) => run('select_object', { type: 'select', target: t }));
 
+server.registerTool('scale_object', {
+  description:
+    'Propose resizing an object, or a whole design by its name, keeping its proportions ("make the desk bigger", "scale it by 20 percent", "resize the desk to 1400 mm wide"). '
+    + 'Every part and dimension is multiplied by the same factor; the base stays where it is. Give EITHER factor (1.2 = 20% bigger, 0.5 = half size) '
+    + 'OR exactly one overall size to reach. If the user did not say how much, ask them — do not pick a factor. Needs confirmation.',
+  inputSchema: z.strictObject({
+    target,
+    factor: z.number().optional().describe('Uniform scale factor, e.g. 1.2 for 20% bigger, 0.8 for 20% smaller.'),
+    width: len('Overall width (X) to reach, instead of a factor.'),
+    height: len('Overall height (Y) to reach, instead of a factor.'),
+    depth: len('Overall depth (Z) to reach, instead of a factor.'),
+    unit,
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('scale_object', { type: 'scale', ...rest }, spoken_request));
+
 server.registerTool('move_object', {
   description:
     'Propose moving an object, or a whole design by its name. Coordinates are the object centre. By default the given axes are set to absolute positions; '

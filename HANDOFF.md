@@ -12,7 +12,11 @@ npm run dev        # http://localhost:8787
 npm run check      # typecheck + tests + build — must stay green
 ```
 
-## Pull requests — merge #3 only
+## Pull requests
+
+**#1, #2 and #3 are merged into `main` (about 1:20 pm). Open: #4 `feat/resize-design`.** The table below is history.
+
+## (history) Pull requests — merge #3 only
 
 | PR | Branch | State |
 | --- | --- | --- |
@@ -68,7 +72,11 @@ builder must be skipped by the bridge (not crash the sync) and labelled "not mir
 - Shape library has a "What would you like to build?" box; it reports the designer's real on/off state.
 - To turn the designer on: put `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in `.env` (see `.env.example`), restart.
   The live model call has NOT been exercised on this branch — only the stand-in used by the tests.
-- Not built: changing a finished design as a whole ("make the desk wider"). Edit its parts in the inspector.
+- Resize a whole design or object, keeping proportions (branch `feat/resize-design`, PR #4): "make the desk a
+  little bigger", "make the desk 20% smaller", "scale the desk by 1.5", "resize the desk to 1400 mm wide".
+  One atomic proposal, one undo. MCP tool `scale_object`. Uniform only.
+- Not built: changing ONE overall dimension of a finished design ("make the desk wider" without making it
+  taller). Edit its parts in the inspector.
 
 ## If there is time left before the freeze (in this order)
 

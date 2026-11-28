@@ -199,6 +199,26 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     return cmd({ type: 'rotate', target: clean(m[1]), angle: Number(m[2]), axis: m[3] });
   }
 
+  // Resize a whole object or design, keeping proportions:
+  //   "make the desk a little bigger" · "make the desk 20% smaller" · "scale the desk by 1.5" · "resize the desk to 1400 mm wide"
+  if ((m = /^(?:make|scale|resize|grow|shrink|enlarge)\s+(.+?)\s+(?:(?:by\s+)?(\d+(?:\.\d+)?)\s*(?:%|percent)\s+)?(a little |a little bit |a bit |slightly |a lot |much |way )?(bigger|larger|smaller)$/.exec(s))) {
+    const amount = m[2] ? Number(m[2]) : /little|bit|slightly/.test(m[3] ?? '') ? 10 : m[3] ? 50 : 20;
+    const grow = m[4] !== 'smaller';
+    if (!grow && amount >= 100) return err('Something cannot be 100% smaller or more.');
+    return cmd({
+      type: 'scale', target: clean(m[1]), factor: grow ? 1 + amount / 100 : 1 - amount / 100,
+      assumed: m[2] ? undefined : `${amount}% ${m[4]} — you did not say how much`,
+    });
+  }
+  if ((m = /^(?:scale|resize)\s+(.+?)\s+(by|to)\s+(\d+(?:\.\d+)?)\s*(%|percent|x|times)?$/.exec(s))) {
+    const pct = m[4] === '%' || m[4] === 'percent';
+    return cmd({ type: 'scale', target: clean(m[1]), factor: pct ? Number(m[3]) / 100 : Number(m[3]) });
+  }
+  if ((m = new RegExp(`^(?:scale|resize)\\s+(.+?)\\s+to\\s+${NUM}\\s*${UNIT}?\\s*(wide|tall|high|deep|long)$`).exec(s))) {
+    const key = DIM_WORDS[m[4]] as 'width' | 'height' | 'depth';
+    return cmd({ type: 'scale', target: clean(m[1]), [key]: Number(m[2]), unit: m[3] });
+  }
+
   if ((m = /^(?:delete|remove|erase)\s+(.+)$/.exec(s))) return cmd({ type: 'delete', target: clean(m[1]) });
   if ((m = /^select\s+(.+)$/.exec(s))) return cmd({ type: 'select', target: clean(m[1]) });
   if (/^(deselect|clear selection|select nothing)$/.test(s)) return cmd({ type: 'select', target: null });

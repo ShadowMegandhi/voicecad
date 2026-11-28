@@ -550,6 +550,68 @@ export class SceneStore {
           `Modify "${before.name}": ${summary.join(', ')}`, before, after, changes);
       }
 
+      case 'scale': {
+        // Uniform resize of one object or a whole design. Every parameter is multiplied by the same factor
+        // and the geometry is regenerated from the new parameters (meshes are never stretched). Uniform only,
+        // so cylinders stay round and parts stay in contact. The base and footprint centre stay where they are.
+        const members = this.groupMembers(cmd.target) ?? [this.resolve(cmd.target)];
+        const design = members[0].group && members.length > 1 ? members[0].group : null;
+        const label = design ?? members[0].name;
+        const b = this.bounds(members);
+        const stated = (['width', 'height', 'depth'] as const).filter((k) => cmd[k] !== undefined && cmd[k] !== null);
+        let f: number;
+        if (cmd.factor !== undefined && cmd.factor !== null) {
+          if (stated.length) throw new CadError('Give either a scale factor or one overall size, not both.');
+          f = this.finite(cmd.factor, 'Scale factor');
+        } else if (stated.length === 1) {
+          const axis = ({ width: 'x', height: 'y', depth: 'z' } as const)[stated[0]];
+          const mm = toMm(this.finite(cmd[stated[0]], cap(stated[0])), cmd.unit);
+          if (mm <= 0) throw new CadError(`${cap(stated[0])} must be greater than 0 mm.`);
+          f = mm / b.size[axis];
+        } else if (stated.length > 1) {
+          throw new CadError('A resize keeps proportions, so give one overall size (width, height or depth), not several.');
+        } else {
+          throw new CadError('Please say how much: a percentage ("20% bigger"), a factor, or one overall size ("to 1400 mm wide").');
+        }
+        if (!Number.isFinite(f) || f <= 0) throw new CadError('The scale factor must be greater than 0.');
+        if (f < 0.01 || f > 100) throw new CadError('The scale factor must be between 0.01 and 100.');
+        if (Math.abs(f - 1) < 1e-9) throw new CadError(`"${label}" is already that size.`);
+        const r3 = (v: number) => Math.round(v * 1000) / 1000;
+        const pivot = { x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 };
+        const items = members.map((o) => {
+          const dimensions: Dimensions = {};
+          for (const k of DIM_KEYS[o.shape]) dimensions[k] = r3(o.dimensions[k]! * f);
+          const after: CadObject = {
+            ...o,
+            dimensions: this.checked(o.shape, dimensions),
+            position: {
+              x: r3(pivot.x + (o.position.x - pivot.x) * f), y: r3(pivot.y + (o.position.y - pivot.y) * f), z: r3(pivot.z + (o.position.z - pivot.z) * f),
+            },
+            holes: o.holes.map((h) => ({ ...h, diameter: r3(h.diameter * f), offset: { x: r3(h.offset.x * f), y: r3(h.offset.y * f), z: r3(h.offset.z * f) } })),
+          };
+          return { before: o, after };
+        });
+        const a = this.bounds(items.map((i) => i.after));
+        const size = (s: Vec3) => `${fmt(s.x)} × ${fmt(s.y)} × ${fmt(s.z)} mm`;
+        const pct = `${f > 1 ? '+' : '−'}${fmt(Math.abs(f - 1) * 100)}%`;
+        const changes: Change[] = [
+          { label: 'Overall W × H × D', from: size(b.size), to: size(a.size) },
+          { label: 'Scale', from: '100%', to: `${fmt(f * 100)}% (${pct}), every part` },
+          ...(design ? [] : DIM_KEYS[members[0].shape].map((k) => ({
+            label: cap(k), from: fmtMm(members[0].dimensions[k]!), to: fmtMm(items[0].after.dimensions[k]!),
+          }))),
+        ];
+        const action = design ? `Resize design (${members.length} parts)` : 'Resize';
+        const op = this.makeOp('modify', meta, action, `Resize "${label}" to ${fmt(f * 100)}%: ${size(b.size)} → ${size(a.size)} overall`,
+          design ? null : members[0], design ? null : items[0].after, changes);
+        if (design) {
+          op.items = items;
+          op.targetName = design;
+        }
+        if (cmd.assumed) op.warnings.push(`Not stated by you — chosen automatically: ${String(cmd.assumed).slice(0, 200)}`);
+        return op;
+      }
+
       case 'move':
       case 'place_on_top': {
         const members = cmd.type === 'move' ? this.groupMembers(cmd.target) : null;
