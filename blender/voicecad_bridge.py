@@ -281,8 +281,22 @@ def setup_units(scene):
 # ---------------------------------------------------------------- link to the backend
 
 
+# DEFAULT_URL is swapped for the scene link when the add-on is downloaded from a VoiceCAD website scene
+# (server/app.ts replaces that exact quoted string). LOCAL_URL is built in two parts so the swap leaves it alone.
+DEFAULT_URL = "http://127.0.0.1:8787"
+LOCAL_URL = "http://127.0.0.1" + ":8787"
+
+
+def effective_url(scene_value):
+    """The backend to use. A per-scene download replaces a stale local address left in the .blend file."""
+    url = (scene_value or "").strip()
+    if DEFAULT_URL != LOCAL_URL and url in ("", LOCAL_URL, "http://localhost:8787"):
+        return DEFAULT_URL
+    return url or DEFAULT_URL
+
+
 class Link:
-    url = "http://127.0.0.1:8787"
+    url = DEFAULT_URL
     running = False
     thread = None
     inbox = queue.Queue()
@@ -318,7 +332,8 @@ def _poll_loop():
                 Link.status = "Connected"
             time.sleep(0.25)
         except (urllib.error.URLError, OSError, ValueError):
-            Link.status = "Waiting for VoiceCAD at %s (is 'npm run dev' running?)" % Link.url
+            hint = "is 'npm run dev' running?" if "127.0.0.1" in Link.url or "localhost" in Link.url else "check the link and your internet"
+            Link.status = "Waiting for VoiceCAD at %s (%s)" % (Link.url, hint)
             Link.key = ""
             time.sleep(1.0)
 
@@ -373,7 +388,10 @@ class VOICECAD_OT_connect(bpy.types.Operator):
 
     def execute(self, context):
         setup_units(context.scene)
-        start(context.scene.voicecad_url)
+        url = effective_url(context.scene.voicecad_url)
+        if url != context.scene.voicecad_url:
+            context.scene.voicecad_url = url  # show the scene link the add-on came with
+        start(url)
         return {"FINISHED"}
 
 
@@ -412,8 +430,8 @@ def register():
     for cls in CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.voicecad_url = bpy.props.StringProperty(
-        name="VoiceCAD backend", default="http://127.0.0.1:8787",
-        description="Address of the running VoiceCAD app (npm run dev)")
+        name="VoiceCAD backend", default=DEFAULT_URL,
+        description="VoiceCAD scene link (https://…/s/<id>) or the local app (http://127.0.0.1:8787)")
 
 
 def unregister():
