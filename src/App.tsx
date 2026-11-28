@@ -152,7 +152,7 @@ export default function App() {
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.level}`} onClick={() => dismiss(t.id)}>
             {t.level === 'info' ? <Info size={15} /> : <AlertTriangle size={15} />}
-            <span>{t.message}</span>
+            <span>{t.message.split(' Try:')[0]}</span>
             <X size={13} />
           </div>
         ))}
@@ -231,21 +231,32 @@ function AddShapeDialog({ shape, onClose }: { shape: Shape; onClose: () => void 
   const [name, setName] = useState('');
   const [unit, setUnit] = useState('mm');
   const first = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState('');
   useEffect(() => first.current?.focus(), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Nothing is guessed: an empty or non-numeric field stops here, next to the field.
+    // Anything that is sent is still validated by the backend (sign, range, units).
+    const missing = DIM_KEYS[shape].filter((k) => !values[k]?.trim() || Number.isNaN(Number(values[k])));
+    if (missing.length) return setError(`Enter a ${missing.join(' and ')} as a number.`);
+    setError('');
     const dims: Record<string, number> = {};
-    // Empty fields are sent as missing, so the backend asks for them rather than guessing.
-    for (const k of DIM_KEYS[shape]) if (values[k]?.trim()) dims[k] = Number(values[k]);
+    for (const k of DIM_KEYS[shape]) dims[k] = Number(values[k]);
     const r = await api.command({ type: 'create', shape, name: name.trim() || undefined, unit, ...dims });
     if (r.ok) onClose();
+    else setError(r.message ?? 'That shape was rejected.');
   };
 
   return (
-    <div className="scrim" onClick={onClose}>
-      <form className="dialog" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
-        <h2>Add {shape}</h2>
+    <div className="scrim">
+      <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="add-shape-title" onSubmit={submit} noValidate>
+        <h2 id="add-shape-title">Add {shape}</h2>
         <label className="num wide"><span>Name</span><input ref={first} value={name} onChange={(e) => setName(e.target.value)} placeholder="optional" /></label>
         {DIM_KEYS[shape].map((k) => (
           <label className="num wide" key={k}>
@@ -260,6 +271,7 @@ function AddShapeDialog({ shape, onClose }: { shape: Shape; onClose: () => void 
             <option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">inches</option>
           </select>
         </label>
+        {error && <p className="form-error" role="alert"><AlertTriangle size={13} /> {error}</p>}
         <p className="muted">Creates a proposal in PrecisionGuard. Stored internally in millimetres.</p>
         <div className="actions">
           <button className="btn primary" type="submit">Propose</button>

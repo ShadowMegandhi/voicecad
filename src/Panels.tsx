@@ -66,7 +66,7 @@ export function History({ history }: { history: HistoryEntry[] }) {
                 <div className="hist-text">{h.text}</div>
                 <div className="hist-meta">
                   {SOURCE_LABEL[h.source]} · <b>{h.status}</b>
-                  {h.status === 'rejected' && h.detail ? ` — ${h.detail}` : ''}
+                  {h.status === 'rejected' && h.detail ? ` — ${h.detail.split(' Try:')[0]}` : ''}
                 </div>
               </div>
             </div>
