@@ -4,10 +4,16 @@
 // as every other command. It cannot change the model on its own and never produces code.
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
 import type { Command } from '../shared/types';
 
-export const AI_MODEL = process.env.VOICECAD_AI_MODEL ?? 'claude-opus-5-5';
+// An OpenRouter key (sk-or-...) is also accepted: OpenRouter serves an Anthropic-compatible
+// Messages API at https://openrouter.ai/api, used here through the same Anthropic SDK.
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY
+  || (process.env.ANTHROPIC_API_KEY?.startsWith('sk-or-') ? process.env.ANTHROPIC_API_KEY : undefined);
+export const AI_PROVIDER = OPENROUTER_KEY ? 'OpenRouter' : 'Anthropic';
+export const AI_MODEL = process.env.VOICECAD_AI_MODEL ?? (OPENROUTER_KEY ? 'anthropic/claude-opus-5.5' : 'claude-opus-5-5');
 const EFFORT = (process.env.VOICECAD_AI_EFFORT ?? 'medium') as 'low' | 'medium' | 'high';
 const MAX_ATTEMPTS = 3;
 
@@ -61,27 +67,35 @@ If the request is not a physical object, or cannot reasonably be approximated wi
 export type Complete = (user: string) => Promise<Design>;
 
 export function claudeComplete(): Complete {
-  const client = new Anthropic(); // credentials come from ANTHROPIC_API_KEY / the environment
-  return async (user) => {
-    const response = await client.beta.messages.parse({
+  const finish = (r: { stop_reason: string | null; parsed_output: Design | null }): Design => {
+    if (r.stop_reason === 'refusal') throw new Error('Claude declined this request.');
+    if (r.stop_reason === 'max_tokens' || !r.parsed_output) throw new Error('Claude did not return a complete design.');
+    return r.parsed_output;
+  };
+  if (OPENROUTER_KEY) {
+    const client = new Anthropic({ baseURL: 'https://openrouter.ai/api', authToken: OPENROUTER_KEY, apiKey: null });
+    return async (user) => finish(await client.messages.parse({
       model: AI_MODEL,
       max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: EFFORT, format: betaZodOutputFormat(DesignSchema) },
+      output_config: { effort: EFFORT, format: zodOutputFormat(DesignSchema) },
       system: SYSTEM,
       messages: [{ role: 'user', content: user }],
-    });
-    if (response.stop_reason === 'refusal') throw new Error('Claude declined this request.');
-    if (response.stop_reason === 'max_tokens' || !response.parsed_output) {
-      throw new Error('Claude did not return a complete design.');
-    }
-    return response.parsed_output;
-  };
+    }));
+  }
+  const client = new Anthropic(); // credentials come from ANTHROPIC_API_KEY / the environment
+  return async (user) => finish(await client.beta.messages.parse({
+    model: AI_MODEL,
+    max_tokens: 16000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort: EFFORT, format: betaZodOutputFormat(DesignSchema) },
+    system: SYSTEM,
+    messages: [{ role: 'user', content: user }],
+  }));
 }
 
 export function aiConfigured(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+  return Boolean(OPENROUTER_KEY || process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
 export function toCommand(d: Design): Command {

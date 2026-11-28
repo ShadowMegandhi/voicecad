@@ -103,18 +103,19 @@ one undo removes it.
 
 ### Turning on the AI designer
 
-It needs an Anthropic API key (console.anthropic.com → API keys). API usage is billed to that account.
-Set the key in the terminal *before* starting the app, then check the status bar says **AI designer on**:
+It needs an API key, and usage is billed to that key's account. Two kinds work:
 
-```bash
-set ANTHROPIC_API_KEY=your-key-here     (Windows cmd)
-export ANTHROPIC_API_KEY=your-key-here  (macOS / Linux)
-npm run dev
-```
+- an **OpenRouter** key (`sk-or-…`, from openrouter.ai/settings/keys) — Claude is reached through
+  OpenRouter's Anthropic-compatible endpoint; or
+- an **Anthropic** key (`sk-ant-…`, from console.anthropic.com).
 
-Do not commit the key or paste it into chat. Default model is `claude-opus-5-5` (override with
-`VOICECAD_AI_MODEL`; reasoning depth with `VOICECAD_AI_EFFORT` = low | medium | high). A draft typically takes
-several seconds. Without a key the feature is off and everything else works as before.
+Copy `.env.example` to `.env` in this folder, paste the key after `OPENROUTER_API_KEY=` (or
+`ANTHROPIC_API_KEY=`), and restart `npm run dev`. The status bar should say **AI designer on**.
+`.env` is git-ignored — never commit a key or paste it into chat.
+
+Default model is Claude Opus 5.5 (override with `VOICECAD_AI_MODEL`; reasoning depth with
+`VOICECAD_AI_EFFORT` = low | medium | high). A draft takes roughly 15–20 seconds. Without a key the
+feature is off and everything else works as before.
 
 ## Scripts
 
@@ -189,8 +190,9 @@ rename, reset.
 - Designs are assemblies of boxes, cylinders and spheres. That covers furniture and blocky objects; organic
   shapes ("make a dragon") come out as rough block approximations at best. The monkey works because Suzanne
   is a Blender primitive.
-- The AI designer was tested with a stand-in for the Claude call (flow, validation retry, confirmation). The
-  live request to the Claude API was not run during development because no API key was available.
+- The AI designer was tested live through OpenRouter (a chair request returned a valid 7-part design in about
+  18 s) and with a stand-in model for the retry and clarification paths. The direct-Anthropic-key path uses the
+  same code with a different client setup and was not run live.
 - AI-drafted and template designs include sizes nobody stated. They are listed for you to check, and such
   designs always need confirmation, even in Rapid Mode.
 - Holes are round through-holes only: no blind holes, slots, or holes in spheres/monkeys, and no general
