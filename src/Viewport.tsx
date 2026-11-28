@@ -10,9 +10,12 @@ import { makeGeometry } from '../shared/stl';
 import { decodeMesh, getImportedMesh, registerImportedMesh } from '../shared/imported';
 import type { CadObject, SceneState } from '../shared/types';
 import { fmt } from '../shared/units';
-import { MATERIAL_LOOK, needsBlenderMesh } from '../shared/finish';
+import { needsBlenderMesh } from '../shared/finish';
+import { TEXTURE_INFO, resolveLook } from '../shared/materials';
 import { API_BASE, api, apiUrl } from './api';
-import { screenBounds } from './boxSelect';
+import { boxSelect, modeOf, rectOf } from './boxSelect';
+import { lookPreview, lookProps, studioEnvironment, useLookPatch, withBoxUVs } from './materialLook';
+import { isTyping } from './shortcuts';
 
 const DEG = Math.PI / 180;
 // Cyan is reserved for PROPOSED geometry; committed selection is silver.
@@ -22,7 +25,8 @@ const SILVER = '#e8edf2';
 
 export type ViewName = 'iso' | 'front' | 'top' | 'right';
 export interface ViewRequest {
-  name: ViewName;
+  /** A named view, or `focus` (frame the selection) / `fit` (frame everything) keeping the current viewing angle. */
+  name: ViewName | 'focus' | 'fit';
   nonce: number;
 }
 
@@ -148,17 +152,26 @@ function useBlenderMesh(o: CadObject, key: string | undefined) {
   return geometry;
 }
 
-function Solid({ o, selected, deleting, inert, blenderKey }: { o: CadObject; selected: boolean; deleting: boolean; inert?: boolean; blenderKey?: string }) {
+function Solid({ o, selected, candidate, deleting, inert, blenderKey }: {
+  o: CadObject; selected: boolean; candidate: boolean; deleting: boolean; inert?: boolean; blenderKey?: string;
+}) {
   const own = useGeometry(o);
   const fromBlender = useBlenderMesh(o, blenderKey);
   const geometry = fromBlender ?? own;
-  const look = o.material ? MATERIAL_LOOK[o.material] : null;
+  // The committed look, plus whatever a slider or colour picker is previewing right now (never saved from here).
+  const patch = useLookPatch(o.id);
+  const look = { ...resolveLook(o), ...patch };
   // A blended model carries its own per-vertex colours (each area keeps the colour of the part it came from).
-  const painted = !look && Boolean(geometry.getAttribute('color'));
+  const painted = !o.material && !look.texture && Boolean(geometry.getAttribute('color'));
+  const surface = lookProps(painted ? { ...look, color: '#ffffff' } : look);
+  // Textures are mapped in millimetres, so the pattern keeps its size on every face when the object is resized.
+  const tile = look.texture ? TEXTURE_INFO[look.texture].tile * look.textureScale : 0;
+  const mapped = useMemo(() => (tile > 0 ? withBoxUVs(geometry, tile, look.textureRotation) : null), [geometry, tile, look.textureRotation]);
+  useEffect(() => () => mapped?.dispose(), [mapped]);
   return (
     <Placed o={o}>
       <mesh
-        geometry={geometry}
+        geometry={mapped ?? geometry}
         castShadow
         receiveShadow
         // While drawing, clicks pass through to the ground so a point can be placed anywhere.
@@ -168,23 +181,19 @@ function Solid({ o, selected, deleting, inert, blenderKey }: { o: CadObject; sel
           void api.select(o.id, n.shiftKey || n.metaKey || n.ctrlKey); // modifier-click adds to the selection
         }}
       >
-        <meshStandardMaterial
-          key={painted ? 'painted' : 'plain'}
-          vertexColors={painted && !deleting}
-          color={deleting ? RED : painted ? '#ffffff' : look?.color ?? o.color}
-          emissive={deleting ? RED : '#000000'}
-          emissiveIntensity={deleting ? 0.45 : 0}
-          roughness={look?.roughness ?? 0.48}
-          metalness={look?.metalness ?? 0.22}
-          transparent={deleting || look?.opacity !== undefined}
-          opacity={deleting ? 0.8 : look?.opacity ?? 1}
-          depthWrite={look?.opacity === undefined}
-        />
+        {/* Three separate visual states: the object's own material, the red "about to be deleted" wash, and
+            (below) the selection outline, which never touches the material. */}
+        {deleting ? (
+          <meshStandardMaterial key="deleting" color={RED} emissive={RED} emissiveIntensity={0.45} roughness={0.5} transparent opacity={0.8} />
+        ) : (
+          <meshPhysicalMaterial key={`${painted ? 'v' : ''}${surface.key}`} vertexColors={painted} {...surface.props} />
+        )}
         {o.shape !== 'monkey' && o.shape !== 'import' && !fromBlender && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#15181c'} />}
         {fromBlender && (o.bevel ?? 0) > 0 && !o.smooth && <Edges threshold={35} color={deleting ? '#ffe4e6' : '#15181c'} />}
         {(selected || deleting) && (
           <Outlines thickness={1.1} color={deleting ? RED : SILVER} />
         )}
+        {candidate && !selected && !deleting && <Outlines thickness={0.9} color={SILVER} transparent opacity={0.55} />}
       </mesh>
     </Placed>
   );
@@ -277,34 +286,53 @@ function Dimensions({ o, pending }: { o: CadObject; pending: boolean }) {
   );
 }
 
-function CameraRig({ request, objects }: { request: ViewRequest; objects: CadObject[] }) {
+function CameraRig({ request, objects, focus }: { request: ViewRequest; objects: CadObject[]; focus: CadObject[] }) {
   const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
   const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update(): void } | null;
 
   useEffect(() => {
     if (!controls) return;
+    const framed = request.name === 'focus' && focus.length ? focus : objects;
     const box = new THREE.Box3();
-    for (const o of objects) {
+    for (const o of framed) {
       const h = aabbHalf(o);
       box.expandByPoint(new THREE.Vector3(o.position.x - h.x, o.position.y - h.y, o.position.z - h.z));
       box.expandByPoint(new THREE.Vector3(o.position.x + h.x, o.position.y + h.y, o.position.z + h.z));
     }
     const centre = box.isEmpty() ? new THREE.Vector3(0, 10, 0) : box.getCenter(new THREE.Vector3());
-    const radius = box.isEmpty() ? 80 : Math.max(40, box.getSize(new THREE.Vector3()).length() / 2);
+    const radius = box.isEmpty() ? 80 : Math.max(request.name === 'focus' ? 8 : 40, box.getSize(new THREE.Vector3()).length() / 2);
     const distance = (radius / Math.sin((camera.fov * DEG) / 2)) * 1.15;
-    const dir = {
+    const named: Record<ViewName, THREE.Vector3> = {
       iso: new THREE.Vector3(1, 0.75, 1.15),
       front: new THREE.Vector3(0, 0, 1),
       top: new THREE.Vector3(0, 1, 0.0001),
       right: new THREE.Vector3(1, 0, 0),
-    }[request.name].normalize();
-    camera.position.copy(centre).addScaledVector(dir, distance);
+    };
+    // Focus / fit keep the angle the user is looking from; only the framing changes.
+    const dir = request.name === 'focus' || request.name === 'fit'
+      ? camera.position.clone().sub(controls.target)
+      : named[request.name];
+    if (dir.lengthSq() === 0) dir.copy(named.iso);
+    camera.position.copy(centre).addScaledVector(dir.normalize(), distance);
     controls.target.copy(centre);
     controls.update();
     // Re-frame only when a view is requested, not on every scene change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, controls]);
 
+  return null;
+}
+
+/** Studio reflections for the whole scene, so metal, glass and glossy finishes have something to reflect. */
+function StudioLight() {
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  useEffect(() => {
+    const env = studioEnvironment(gl);
+    scene.environment = env.texture;
+    scene.environmentIntensity = 0.55;
+    return () => { scene.environment = null; env.dispose(); };
+  }, [gl, scene]);
   return null;
 }
 
@@ -315,27 +343,35 @@ function CameraProbe({ out }: { out: React.MutableRefObject<THREE.Camera | null>
   return null;
 }
 
-/** Key held for box selection (like Blender's box select, but hold-to-use). */
-const BOX_KEY = 'l';
+/** Keys that start box selection while held. Z is the documented one; L is kept for anyone used to it. */
+const BOX_KEYS = ['z', 'l'];
 
-/** True while the box-select key is held (ignored while typing in a field). */
-function useHeldKey(key: string) {
+/**
+ * True while a box-select key is held. Never true while typing in a field or with a dialog open, and it always
+ * lets go when the window loses focus or the tab is hidden, so the viewport can never be left stuck in box mode.
+ */
+function useBoxKey() {
   const [held, setHeld] = useState(false);
   useEffect(() => {
-    const typing = (t: EventTarget | null) => {
-      const el = t as HTMLElement | null;
-      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
-    };
     const down = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === key && !e.ctrlKey && !e.metaKey && !e.altKey && !typing(e.target)) setHeld(true);
+      if (!BOX_KEYS.includes(e.key.toLowerCase())) return;
+      // With Ctrl/Cmd this is undo, not box select; some systems then never send the key-up, so let go now.
+      if (e.ctrlKey || e.metaKey || e.altKey) return setHeld(false);
+      if (isTyping(e.target) || document.querySelector('.scrim')) return;
+      setHeld(true);
     };
-    const up = (e: KeyboardEvent) => { if (e.key.toLowerCase() === key) setHeld(false); };
+    const up = (e: KeyboardEvent) => { if (BOX_KEYS.includes(e.key.toLowerCase()) || e.key === 'Meta' || e.key === 'Control') setHeld(false); };
     const reset = () => setHeld(false);
+    const hidden = () => { if (document.hidden) setHeld(false); };
     window.addEventListener('keydown', down);
     window.addEventListener('keyup', up);
     window.addEventListener('blur', reset);
-    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', reset); };
-  }, [key]);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('keydown', down); window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', reset); document.removeEventListener('visibilitychange', hidden);
+    };
+  }, []);
   return held;
 }
 
@@ -391,48 +427,114 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
   // Pending dimension lines only when the proposal creates the object or changes a dimension.
   const ghostDims = pending?.kind === 'create' || !!pending?.changes.some((c) => /^(Width|Height|Depth|Diameter)$/.test(c.label));
 
-  const boxKey = useHeldKey(BOX_KEY);
+  // ---- box selection: hold Z and drag. The rectangle is moved straight on the DOM node, and the objects it
+  // would pick are worked out at most once per frame, so dragging costs no React render per mouse move.
+  const boxKey = useBoxKey();
   const cameraRef = useRef<THREE.Camera | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number; add: boolean } | null>(null);
-  const boxMode = (boxKey || !!drag) && !draw;
+  const marqueeRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ x0: number; y0: number; x1: number; y1: number; add: boolean } | null>(null);
+  const frame = useRef(0);
+  const [dragging, setDragging] = useState(false);
+  const [crossing, setCrossing] = useState(false);
+  const [candidates, setCandidates] = useState<string[]>([]);
+  const boxMode = (boxKey || dragging) && !draw;
+  const objectsRef = useRef(objects);
+  objectsRef.current = objects;
 
-  const local = (e: React.PointerEvent) => {
+  /** Pointer position inside the viewport, kept within its edges (the rectangle never leaves the viewport). */
+  const local = (e: { clientX: number; clientY: number }) => {
     const r = wrapRef.current!.getBoundingClientRect();
-    return { x: e.clientX - r.left, y: e.clientY - r.top };
+    return { x: Math.min(r.width, Math.max(0, e.clientX - r.left)), y: Math.min(r.height, Math.max(0, e.clientY - r.top)) };
   };
-  const finishBox = () => {
-    const d = drag;
-    setDrag(null);
+  /** What the current rectangle picks, using the live camera and the viewport's size right now. */
+  const picked = (d: NonNullable<typeof drag.current>) => {
     const cam = cameraRef.current, el = wrapRef.current;
-    if (!d || !cam || !el) return;
-    const [x0, x1] = [Math.min(d.x0, d.x1), Math.max(d.x0, d.x1)];
-    const [y0, y1] = [Math.min(d.y0, d.y1), Math.max(d.y0, d.y1)];
-    if (x1 - x0 < 4 && y1 - y0 < 4) return; // a click, not a box
-    // Any object whose on-screen bounds touch the box is selected.
-    const hits = objects.filter((o) => {
-      const b = screenBounds(o, cam, el.clientWidth, el.clientHeight);
-      return b && b.maxX >= x0 && b.minX <= x1 && b.maxY >= y0 && b.minY <= y1;
-    }).map((o) => o.id);
-    void api.selectMany(hits, d.add);
+    if (!cam || !el) return [];
+    return boxSelect(objectsRef.current, cam, el.clientWidth, el.clientHeight, rectOf(d.x0, d.y0, d.x1, d.y1), modeOf(d.x0, d.x1));
   };
+  const paint = () => {
+    frame.current = 0;
+    const d = drag.current, m = marqueeRef.current;
+    if (!d || !m) return;
+    const r = rectOf(d.x0, d.y0, d.x1, d.y1);
+    Object.assign(m.style, { left: `${r.x0}px`, top: `${r.y0}px`, width: `${r.x1 - r.x0}px`, height: `${r.y1 - r.y0}px` });
+    setCrossing(d.x1 < d.x0);
+    const ids = picked(d);
+    setCandidates((old) => (old.length === ids.length && old.every((id, i) => id === ids[i]) ? old : ids));
+  };
+  /** End the drag: select what is inside (commit), or just drop the rectangle (Escape, lost focus, cancelled touch). */
+  const endBox = (commit: boolean) => {
+    const d = drag.current;
+    drag.current = null;
+    if (frame.current) cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    setDragging(false);
+    setCandidates([]);
+    if (!commit || !d) return;
+    if (Math.abs(d.x1 - d.x0) < 4 && Math.abs(d.y1 - d.y0) < 4) return; // a click, not a box
+    void api.selectMany(picked(d), d.add);
+  };
+  const endBoxRef = useRef(endBox);
+  endBoxRef.current = endBox;
+  useEffect(() => {
+    if (!dragging) return;
+    // Anything that takes the pointer away mid-drag cancels cleanly; the camera is free again at once.
+    const cancel = () => endBoxRef.current(false);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); cancel(); } };
+    const onHidden = () => { if (document.hidden) cancel(); };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('blur', cancel);
+    document.addEventListener('visibilitychange', onHidden);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('blur', cancel);
+      document.removeEventListener('visibilitychange', onHidden);
+    };
+  }, [dragging]);
+  useEffect(() => () => { if (frame.current) cancelAnimationFrame(frame.current); }, []);
+  // A drawing session or a deleted object must never leave a rectangle behind.
+  useEffect(() => { if (draw && drag.current) endBoxRef.current(false); }, [draw]);
+  // A committed change replaces any slider / colour preview.
+  useEffect(() => lookPreview.clear(), [state.revision]);
+  const candidateIds = new Set(candidates);
 
   return (
     <div ref={wrapRef} className={`viewport-wrap${boxMode ? ' box-mode' : ''}`}>
     {boxMode && (
-      // Captures the drag while L is held, so the camera does not orbit.
+      // Sits over the canvas while Z is held, so the drag draws a box instead of orbiting the camera.
       <div
-        style={{ position: 'absolute', inset: 0, zIndex: 4 }}
-        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const p = local(e); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey || e.metaKey || e.ctrlKey }); }}
-        onPointerMove={(e) => { if (!drag) return; const p = local(e); setDrag({ ...drag, x1: p.x, y1: p.y }); }}
-        onPointerUp={finishBox}
-        onPointerCancel={() => setDrag(null)}
+        className="box-catcher"
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          // Capture keeps the drag alive when the pointer leaves the viewport or the window.
+          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer already gone: the drag still ends on pointer-up */ }
+          const p = local(e);
+          drag.current = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey };
+          setCrossing(false);
+          setDragging(true);
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d) return;
+          const p = local(e);
+          d.x1 = p.x; d.y1 = p.y; d.add = d.add || e.shiftKey;
+          if (!frame.current) frame.current = requestAnimationFrame(paint);
+        }}
+        onPointerUp={() => endBox(true)}
+        onPointerCancel={() => endBox(false)}
+        onLostPointerCapture={() => { if (drag.current) endBox(false); }}
       />
     )}
-    {boxMode && <div className="box-hint">Box select: drag to highlight objects · Shift adds to the selection</div>}
-    {drag && (
-      <div className="marquee" style={{ left: Math.min(drag.x0, drag.x1), top: Math.min(drag.y0, drag.y1), width: Math.abs(drag.x1 - drag.x0), height: Math.abs(drag.y1 - drag.y0) }} />
+    {boxMode && (
+      <div className="box-hint">
+        {dragging
+          ? <>{crossing ? 'Touching' : 'Fully inside'} · <b>{candidates.length}</b> object{candidates.length === 1 ? '' : 's'}</>
+          : <>Box select · drag right: fully inside · drag left: anything touched · Shift adds</>}
+      </div>
     )}
+    {dragging && <div ref={marqueeRef} className={`marquee${crossing ? ' crossing' : ''}`} />}
     <Canvas
       shadows
       dpr={[1, 2]}
@@ -440,7 +542,8 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
       onPointerMissed={() => selectedId && void api.select(null)}
     >
       <color attach="background" args={['#111316']} />
-      <hemisphereLight args={['#f2f4f7', '#1a1d21', 0.85]} />
+      <StudioLight />
+      <hemisphereLight args={['#f2f4f7', '#1a1d21', 0.6]} />
       <directionalLight position={[220, 380, 260]} intensity={2.3} castShadow shadow-mapSize={[2048, 2048]}>
         <orthographicCamera attach="shadow-camera" args={[-500, 500, 500, -500, 1, 2000]} />
       </directionalLight>
@@ -473,6 +576,7 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
           key={o.id}
           o={o}
           selected={selectedIds.has(o.id)}
+          candidate={candidateIds.has(o.id)}
           deleting={deleting.has(o.id)}
           blenderKey={state.blenderMeshes?.[o.id]}
         />
@@ -487,7 +591,7 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
 
       <CameraProbe out={cameraRef} />
       <OrbitControls enabled={!boxMode} makeDefault target={[0, 10, 0]} enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI * 0.98} />
-      <CameraRig request={view} objects={[...objects, ...ghosts]} />
+      <CameraRig request={view} objects={[...objects, ...ghosts]} focus={objects.filter((o) => selectedIds.has(o.id))} />
       <GizmoHelper alignment="top-right" margin={[64, 64]}>
         <GizmoViewport axisColors={['#f87171', '#4ade80', '#60a5fa']} labelColor="#111316" />
       </GizmoHelper>

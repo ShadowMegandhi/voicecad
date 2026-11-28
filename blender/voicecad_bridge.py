@@ -411,6 +411,104 @@ def preset_material(name):
     return mat
 
 
+LOOK_VERSION = 1  # bump to rebuild per-object look materials saved in older .blend files
+
+
+def look_material(obj, look):
+    """A Principled BSDF material for one object, built from the surface VoiceCAD resolved for it.
+
+    VoiceCAD sends the finished look (base colour, roughness, metallic, opacity, clearcoat, glow, texture),
+    so every preset and every per-object adjustment arrives the same way and no preset table is needed here.
+    Mapped: colour, roughness, metallic, glass transmission, alpha, clearcoat, emission, and a procedural
+    stand-in for the wood grain / relief textures. NOT mapped: the website's exact texture images, and the
+    texture rotation - Blender shows its own procedural grain or bump instead.
+    """
+    name = "VoiceCAD %s look" % obj["voicecad_id"]
+    signature = json.dumps([LOOK_VERSION, look], sort_keys=True)
+    mat = bpy.data.materials.get(name)
+    if mat is not None and mat.get("voicecad_look") == signature and mat.node_tree is not None:
+        return mat
+    mat = mat or bpy.data.materials.new(name)
+
+    def number(key, default, lo=0.0, hi=1.0):
+        try:
+            return min(hi, max(lo, float(look.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+
+    try:
+        color = hex_to_linear(str(look.get("color") or "#8fa3bf"))
+    except (ValueError, IndexError):
+        color = hex_to_linear("#8fa3bf")
+    roughness = number("roughness", 0.5)
+    metallic = number("metallic", 0.0)
+    opacity = number("opacity", 1.0, 0.05, 1.0)
+    glassy = bool(look.get("transmissive")) and opacity < 1.0
+    mat.diffuse_color = color[:3] + (opacity,)
+    mat.roughness = roughness
+    mat.metallic = metallic
+    nt = _node_tree(mat)
+    if nt is None:
+        return mat
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (400, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.name = "Principled BSDF"
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    _set_input(bsdf, color, "Base Color")
+    _set_input(bsdf, roughness, "Roughness")
+    _set_input(bsdf, metallic, "Metallic")
+    _set_input(bsdf, number("clearcoat", 0.0), "Coat Weight", "Clearcoat")
+    _set_input(bsdf, number("clearcoatRoughness", 0.0), "Coat Roughness", "Clearcoat Roughness")
+    glow = number("emissive", 0.0, 0.0, 50.0)
+    if glow > 0:
+        _set_input(bsdf, color, "Emission Color", "Emission")
+        _set_input(bsdf, glow, "Emission Strength")
+    if glassy:
+        _set_input(bsdf, 1.0 - opacity, "Transmission Weight", "Transmission")
+        _set_input(bsdf, 1.45, "IOR")
+    elif opacity < 1.0:
+        _set_input(bsdf, opacity, "Alpha")
+        for attr, value in (("blend_method", "BLEND"), ("surface_render_method", "BLENDED")):
+            try:
+                setattr(mat, attr, value)  # which one exists depends on the Blender version
+            except (AttributeError, TypeError):
+                pass
+    texture = look.get("texture")
+    scale = number("textureScale", 1.0, 0.1, 20.0)
+    if texture == "wood":
+        # Procedural grain: wave bands between a darker and the base colour.
+        wave = nt.nodes.new("ShaderNodeTexWave")
+        wave.location = (-600, 200)
+        _set_input(wave, 4.0 / scale, "Scale")
+        _set_input(wave, 8.0, "Distortion")
+        _set_input(wave, 2.0, "Detail")
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp.location = (-350, 200)
+        ramp.color_ramp.elements[0].color = tuple(c * 0.55 for c in color[:3]) + (1.0,)
+        ramp.color_ramp.elements[1].color = color
+        nt.links.new(wave.outputs["Fac"], ramp.inputs["Fac"])
+        base = _socket(bsdf, "Base Color")
+        if base is not None:
+            nt.links.new(ramp.outputs["Color"], base)
+    elif texture in ("concrete", "stone", "brick", "leather", "fabric", "carbon", "brushed"):
+        # Relief only: a noise bump stands in for the pattern the website draws.
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.location = (-600, -250)
+        _set_input(noise, {"brushed": 120.0, "fabric": 90.0, "carbon": 90.0, "leather": 60.0}.get(texture, 30.0) / scale, "Scale")
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.location = (-350, -250)
+        _set_input(bump, 0.15, "Strength")
+        height = _socket(bump, "Height")
+        normal = _socket(bsdf, "Normal")
+        if height is not None and normal is not None:
+            nt.links.new(noise.outputs["Fac"], height)
+            nt.links.new(bump.outputs["Normal"], normal)
+    mat["voicecad_look"] = signature
+    return mat
+
+
 def assign_material(obj, mat):
     if not obj.data.materials:
         obj.data.materials.append(mat)
@@ -492,6 +590,9 @@ def sync_object(col, existing, data, preview=False):
         set_color(obj, data["color"], CYAN)
     elif data.get("pendingDelete"):
         set_color(obj, data["color"], RED)
+    elif isinstance(data.get("look"), dict):
+        # Current VoiceCAD: the resolved surface for this object (any preset, with the user's adjustments).
+        assign_material(obj, look_material(obj, data["look"]))
     elif data.get("material") in MATERIAL_PRESETS:
         assign_material(obj, preset_material(data["material"]))
     else:
@@ -837,7 +938,8 @@ def blend_parts(job, payload):
     for obj in parts:
         data = by_id.get(obj["voicecad_id"], {})
         look = MATERIAL_PRESETS.get(data.get("material")) if "MATERIAL_PRESETS" in globals() else None
-        hex_color = (look or {}).get("color") or data.get("color") or "#8fa3bf"
+        sent = data.get("look") if isinstance(data.get("look"), dict) else {}
+        hex_color = sent.get("color") or (look or {}).get("color") or data.get("color") or "#8fa3bf"
         h = hex_color.lstrip("#")
         rgb = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
         ev = obj.evaluated_get(deps)

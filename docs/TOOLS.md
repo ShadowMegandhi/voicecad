@@ -36,6 +36,9 @@ tools fail that test and are out of scope.
 | Desk / table template | "can you build me a desk" | `table` command; typical sizes listed as assumptions |
 | Through-holes | "drill a 10 mm hole through the base plate" | Exact profile extrusion, no boolean |
 | Move, rotate, place on top, duplicate, rename, colour, delete | voice / text / inspector | existing commands |
+| Materials: 36 presets, roughness / metalness / opacity, ten textures with scale and rotation | voice / text / inspector | `material` (applies at once, undoable; one object, a design name, several targets or the selection) |
+| Box select (hold Z + drag), select all, delete / duplicate the selection | viewport / keyboard / voice / text | `select` with `targets` or `"all"`; `delete` / `duplicate` with `targets` or no target |
+| Keyboard shortcuts | keyboard | listed in the app: toolbar keyboard button or `?` |
 | Resize whole object or design | "make the desk a little bigger", "resize the desk to 1400 mm wide" | `scale` command, uniform |
 | **Draw lines** | Draw button: click points or type length + angle per segment, one width and height; or "draw a line 500 mm long, 20 mm wide and 10 mm tall at 90 degrees"; MCP `draw_path` | `path` command → a box per segment and a round joint per corner, grouped as one design |
 

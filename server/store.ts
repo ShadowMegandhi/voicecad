@@ -3,14 +3,15 @@
 import * as THREE from 'three';
 import { shapeDef } from '../shared/shapes';
 import { DEFAULT_COLOR, parseColor } from '../shared/colors';
+import { MATERIAL_PRESETS, cleanAppearance, materialPreset, parseMaterial, resolveLook } from '../shared/materials';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { DIM_KEYS, aabbHalf, boxesOverlap, extents, holeLength, holeProblem, volume } from '../shared/geometry';
 import type {
   Axis, BlenderExportFormat, BlenderStatus, CadObject, Change, Command, CommandMeta, CommandResult, DimKey, Dimensions,
-  BlendJob, ExportJob, HistoryEntry, Hole, LengthInput, MaterialName, McpStatus, PartInput, PendingOperation, ReferenceInfo, SceneState,
+  BlendJob, ExportJob, HistoryEntry, Hole, LengthInput, McpStatus, PartInput, PendingOperation, ReferenceInfo, SceneState,
   Shape, Vec3,
 } from '../shared/types';
-import { BLENDER_EXPORT_FORMATS, MATERIALS, MAX_BEVEL_MM, MAX_SMOOTH, SHAPES } from '../shared/types';
+import { BLENDER_EXPORT_FORMATS, MAX_BEVEL_MM, MAX_SMOOTH, SHAPES } from '../shared/types';
 import { meshKey, needsBlenderMesh } from '../shared/finish';
 import { MESH_ID_RE } from '../shared/imported';
 import { UnitError, fmt, fmtMm, toMm } from '../shared/units';
@@ -36,6 +37,16 @@ const list = (items: string[]) =>
 const dimsText = (shape: Shape, d: Dimensions) =>
   DIM_KEYS[shape].map((k) => `${k} ${fmtMm(d[k]!)}`).join(', ');
 const posText = (p: Vec3) => `X ${fmt(p.x)}, Y ${fmt(p.y)}, Z ${fmt(p.z)} mm`;
+
+/** The drawn surface in the terms Blender's Principled BSDF uses. Visual only. */
+function blenderLook(o: CadObject) {
+  const l = resolveLook(o);
+  return {
+    color: l.color, roughness: l.roughness, metallic: l.metalness, opacity: l.opacity, transmissive: l.transmissive,
+    clearcoat: l.clearcoat, clearcoatRoughness: l.clearcoatRoughness, emissive: l.emissive,
+    texture: l.texture, textureScale: l.textureScale,
+  };
+}
 
 export class SceneStore {
   private objects: CadObject[] = [];
@@ -282,7 +293,11 @@ export class SceneStore {
         obj.holes.push(hole);
       }
       if (typeof r.group === 'string' && r.group.trim()) obj.group = r.group.trim().slice(0, 60);
-      if (MATERIALS.includes(r.material as MaterialName)) obj.material = r.material as MaterialName;
+      const material = typeof r.material === 'string' ? parseMaterial(r.material) : null;
+      if (material && material !== 'default') obj.material = material;
+      // Appearance is cosmetic: a bad value is dropped (the plain preset shows) rather than refusing the whole file.
+      const appearance = r.appearance === undefined ? null : cleanAppearance(r.appearance);
+      if (appearance && typeof appearance !== 'string') obj.appearance = appearance;
       if (typeof r.bevel === 'number' && r.bevel > 0 && r.bevel <= MAX_BEVEL_MM) obj.bevel = r.bevel;
       if (typeof r.smooth === 'number' && Number.isInteger(r.smooth) && r.smooth > 0 && r.smooth <= MAX_SMOOTH) obj.smooth = r.smooth;
       return obj;
@@ -385,6 +400,8 @@ export class SceneStore {
       units: 'mm',
       objects: this.objects.map((o) => ({
         ...o,
+        // The resolved surface, so Blender builds the same material without its own preset table.
+        ...(o.material || o.appearance ? { look: blenderLook(o) } : {}),
         pendingDelete: deleting.has(o.id),
         meshKey: meshKey(o),
         // Ask Blender to send back the finished mesh when only Blender can build it and we don't have it yet.
@@ -573,6 +590,27 @@ export class SceneStore {
     if (!raw || this.objects.some((o) => o.name.toLowerCase() === raw)) return null;
     const members = this.objects.filter((o) => o.group?.toLowerCase() === raw);
     return members.length ? members : null;
+  }
+
+  /** True when a reference means "what is selected" rather than a name. */
+  private impliesSelection(ref: string | undefined | null): boolean {
+    const raw = (ref ?? '').trim().replace(/^the\s+/i, '').toLowerCase();
+    return !raw || /^(it|them|these|those|selected|selection|selected\s+(objects?|parts?|items?|ones?|group|shapes?|models?))$/.test(raw);
+  }
+
+  /**
+   * Objects a command applies to: the listed targets (a design name stands for all its parts), one named target,
+   * or — when nothing is named — everything selected. Each object appears once.
+   */
+  private targetsOf(cmd: { target?: string; targets?: string[] }): CadObject[] {
+    const refs = cmd.targets?.length ? cmd.targets : this.impliesSelection(cmd.target) ? null : [cmd.target!];
+    if (refs) {
+      const picked = refs.flatMap((t) => this.groupMembers(t) ?? [this.resolve(t)]);
+      return [...new Map(picked.map((o) => [o.id, o])).values()];
+    }
+    const selected = this.selection();
+    if (selected.length > 1) return this.objects.filter((o) => selected.includes(o.id));
+    return [this.resolve(cmd.target)];
   }
 
   private bounds(objs: CadObject[]) {
@@ -1034,6 +1072,29 @@ export class SceneStore {
       }
 
       case 'duplicate': {
+        if (cmd.targets?.length || (this.impliesSelection(cmd.target) && this.selection().length > 1)) {
+          const picked = this.targetsOf(cmd);
+          const g = picked[0].group;
+          const wholeGroup = g && picked.every((o) => o.group === g) && picked.length === this.objects.filter((o) => o.group === g).length;
+          if (wholeGroup) return this.build({ type: 'duplicate', target: g, name: cmd.name }, meta);
+          if (picked.length === 1) return this.build({ type: 'duplicate', target: picked[0].id, name: cmd.name }, meta);
+          // Loose copies of several objects: same sizes and finishes, placed beside the originals, not grouped.
+          const dx = this.bounds(picked).size.x + 10;
+          const taken = new Set(this.objects.map((o) => o.name.toLowerCase()));
+          const copies: CadObject[] = picked.map((o, i) => {
+            let name = `${o.name} copy`;
+            for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${o.name} copy ${n}`;
+            taken.add(name.toLowerCase());
+            const { group: _group, ...rest } = structuredClone(o);
+            return { ...rest, id: `obj_${this.nextObject + i}`, name, position: { ...o.position, x: o.position.x + dx } };
+          });
+          const op = this.makeOp('create', meta, `Duplicate ${copies.length} objects`,
+            `Duplicate ${copies.length} objects, ${fmt(dx)} mm to the right`, null, null,
+            [{ label: 'Copies', from: null, to: copies.map((o) => o.name).join(', ') }]);
+          op.items = copies.map((o) => ({ before: null, after: o }));
+          op.targetName = `${copies.length} objects`;
+          return op;
+        }
         const group = this.groupMembers(cmd.target);
         if (group) {
           // Copy a whole design: new ids, a new unique name, placed beside the original.
@@ -1069,12 +1130,23 @@ export class SceneStore {
       }
 
       case 'delete': {
-        if (cmd.targets?.length) {
-          const picked = cmd.targets.flatMap((t) => this.groupMembers(t) ?? [this.resolve(t)]);
-          const parts = [...new Map(picked.map((o) => [o.id, o])).values()];
+        if (cmd.targets?.length || (this.impliesSelection(cmd.target) && this.selection().length > 1)) {
+          const parts = this.targetsOf(cmd);
           if (parts.length > 1) {
-            const op = this.makeOp('delete', meta, `Delete ${parts.length} objects`, `Delete ${parts.length} selected objects`,
-              null, null, [{ label: 'Objects', from: parts.map((o) => o.name).join(', '), to: null }]);
+            const g = parts[0].group;
+            const total = (name: string) => this.objects.filter((o) => o.group === name).length;
+            // Exactly one whole design: the same proposal as deleting it by name.
+            if (g && parts.every((o) => o.group === g) && parts.length === total(g)) return this.build({ type: 'delete', target: g }, meta);
+            const changes: Change[] = [{ label: 'Objects', from: parts.map((o) => o.name).join(', '), to: null }];
+            const groups = [...new Set(parts.map((o) => o.group).filter((x): x is string => !!x))];
+            if (groups.length) {
+              changes.push({
+                label: 'Groups affected',
+                from: groups.map((name) => `${name} (${parts.filter((o) => o.group === name).length} of ${total(name)} parts)`).join(', '),
+                to: null,
+              });
+            }
+            const op = this.makeOp('delete', meta, `Delete ${parts.length} objects`, `Delete ${parts.length} selected objects`, null, null, changes);
             op.items = parts.map((o) => ({ before: o, after: null }));
             op.targetName = `${parts.length} objects`;
             return op;
@@ -1156,6 +1228,10 @@ export class SceneStore {
         } else if (cmd.target === null) {
           this.selectedIds = [];
           message = 'Selection cleared.';
+        } else if (!members && /^(all|everything|all\s+(the\s+)?(objects|parts|shapes|models)|every\s+object)$/i.test(cmd.target.trim())
+          && !this.objects.some((o) => o.name.toLowerCase() === cmd.target!.trim().toLowerCase())) {
+          this.selectedIds = this.objects.map((o) => o.id);
+          message = this.selectedIds.length ? `Selected all ${this.selectedIds.length} object${this.selectedIds.length === 1 ? '' : 's'}.` : 'There is nothing to select yet.';
         } else if (members) {
           // A design name selects every part of it.
           const ids = members.map((o) => o.id);
@@ -1245,33 +1321,81 @@ export class SceneStore {
         return this.result(true, 'committed', `${label}. Nothing was moved.`);
       }
 
-      if (cmd.type === 'color' || cmd.type === 'rename' || cmd.type === 'material') {
+      // Appearance never changes geometry, so it applies at once and is undoable (one step for the whole selection).
+      if (cmd.type === 'color' || cmd.type === 'material') {
         if (this.pending) throw new CadError('Confirm or cancel the pending operation first.');
-        const obj = this.resolve(cmd.target);
-        let next: CadObject;
+        const targets = this.targetsOf(cmd);
+        const who = targets.length === 1 ? `"${targets[0].name}"` : `${targets.length} objects`;
+        let change: (o: CadObject) => CadObject;
         let label: string;
-        if (cmd.type === 'material') {
-          const material = String(cmd.material ?? '').trim().toLowerCase() as MaterialName;
-          if (!MATERIALS.includes(material)) throw new CadError(`Unsupported material "${cmd.material}". Choose ${MATERIALS.join(', ')}.`);
-          if (material === obj.material) throw new CadError(`"${obj.name}" is already ${material}.`);
-          next = { ...obj, material };
-          label = `Set material of "${obj.name}" to ${material}`;
-        } else if (cmd.type === 'color') {
+        let same: string;
+        if (cmd.type === 'color') {
           const color = parseColor(String(cmd.color ?? ''));
           if (!color) throw new CadError(`Unsupported colour "${cmd.color}". Use a common colour name or #rrggbb.`);
-          if (color === obj.color) throw new CadError(`"${obj.name}" is already that colour.`);
-          next = { ...obj, color };
-          label = `Set colour of "${obj.name}" to ${color}`;
+          // An object with a material keeps it; its colour becomes the material's base colour.
+          change = (o) => ({ ...o, color, ...(o.material ? { appearance: o.appearance ?? {} } : {}) });
+          label = `Set colour of ${who} to ${color}`;
+          same = targets.length === 1 ? `${who} is already that colour.` : 'Those objects are already that colour.';
         } else {
-          const name = String(cmd.name ?? '').trim();
-          if (!name) throw new CadError('Please specify the new name.');
-          this.assertNameFree(name, obj.id);
-          if (name === obj.name) throw new CadError(`The object is already named "${name}".`);
-          next = { ...obj, name };
-          label = `Rename "${obj.name}" to "${name}"`;
+          const picked = cmd.material === undefined ? undefined : parseMaterial(String(cmd.material));
+          if (picked === null) {
+            throw new CadError(`Unsupported material "${cmd.material}". Try: ${MATERIAL_PRESETS.map((p) => p.label.toLowerCase()).join(', ')}, or default.`);
+          }
+          const color = cmd.color === undefined ? undefined : parseColor(String(cmd.color));
+          if (color === null) throw new CadError(`Unsupported colour "${cmd.color}". Use a common colour name or #rrggbb.`);
+          const { type: _t, target: _target, targets: _targets, material: _m, color: _c, reset, ...values } = cmd;
+          const overrides = cleanAppearance(values);
+          if (typeof overrides === 'string') throw new CadError(overrides);
+          const adjusted = Object.keys(overrides);
+          if (picked === undefined && color === undefined && !reset && adjusted.length === 0) {
+            throw new CadError('Please say which material, or which setting (colour, roughness, metalness, opacity, texture) to change.');
+          }
+          change = (o) => {
+            const next: CadObject = { ...o };
+            if (picked === 'default') { delete next.material; delete next.appearance; }
+            else if (picked) { next.material = picked; next.color = materialPreset(picked)!.color; next.appearance = {}; }
+            const preset = materialPreset(next.material);
+            if (reset) {
+              if (preset) { next.color = preset.color; next.appearance = {}; } else delete next.appearance;
+            }
+            if (adjusted.length || color) {
+              // First adjustment of an older object: its preset colour becomes its own colour, so nothing shifts.
+              if (preset && !next.appearance) next.color = preset.color;
+              next.appearance = { ...(next.appearance ?? {}), ...overrides };
+            }
+            if (color) next.color = color;
+            return next;
+          };
+          const presetLabel = picked === 'default' ? null : picked ? materialPreset(picked)!.label : null;
+          const detail = [...(color ? [`colour ${color}`] : []), ...adjusted.map((k) => `${k.replace(/([A-Z])/g, ' $1').toLowerCase()} ${String(overrides[k as keyof typeof overrides])}`)].join(', ');
+          label = picked === 'default' ? `Remove material from ${who}`
+            : presetLabel ? `Set material of ${who} to ${presetLabel}${detail ? ` (${detail})` : ''}`
+              : reset ? `Reset material of ${who}`
+                : `Adjust appearance of ${who}: ${detail}`;
+          same = picked === 'default' ? `${who} ${targets.length === 1 ? 'has' : 'have'} no material to remove.`
+            : presetLabel && !detail ? `${who} ${targets.length === 1 ? 'is' : 'are'} already ${presetLabel.toLowerCase()}.`
+              : `${who} already ${targets.length === 1 ? 'looks' : 'look'} like that.`;
         }
+        const next = new Map(targets.map((o) => [o.id, change(o)]));
+        if (targets.every((o) => JSON.stringify(o) === JSON.stringify(next.get(o.id)))) throw new CadError(same);
         this.pushUndo(label);
-        this.objects = this.objects.map((o) => (o.id === obj.id ? next : o));
+        this.objects = this.objects.map((o) => next.get(o.id) ?? o);
+        this.revision++;
+        this.log(meta, meta.typedText ?? meta.relayedText ?? label, 'committed', label);
+        this.publish();
+        return this.result(true, 'committed', `${label}.`);
+      }
+
+      if (cmd.type === 'rename') {
+        if (this.pending) throw new CadError('Confirm or cancel the pending operation first.');
+        const obj = this.resolve(cmd.target);
+        const name = String(cmd.name ?? '').trim();
+        if (!name) throw new CadError('Please specify the new name.');
+        this.assertNameFree(name, obj.id);
+        if (name === obj.name) throw new CadError(`The object is already named "${name}".`);
+        const label = `Rename "${obj.name}" to "${name}"`;
+        this.pushUndo(label);
+        this.objects = this.objects.map((o) => (o.id === obj.id ? { ...obj, name } : o));
         this.revision++;
         this.log(meta, meta.typedText ?? meta.relayedText ?? label, 'committed', label);
         this.publish();

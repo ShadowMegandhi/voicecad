@@ -1,6 +1,7 @@
 // Limited, deterministic text-command parser (no AI). This is the typed fallback —
 // it is NOT how VoiceOS commands arrive (those are structured MCP tool calls).
 import { NAMED_COLORS } from '../shared/colors';
+import { MATERIAL_PHRASES, parseMaterial } from '../shared/materials';
 import type { Command, DimKey, PendingOperation } from '../shared/types';
 import { SHAPE_ALIASES, SHAPE_DEFS } from '../shared/shapes';
 import { UNIT_PATTERN, toMm } from '../shared/units';
@@ -257,6 +258,33 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     return cmd({ type: 'scale', target: clean(m[1]), [key]: Number(m[2]), unit: m[3] });
   }
 
+  // Appearance — make the desk top walnut / apply stainless steel to the bracket / set the roughness to 0.3 /
+  // make the case matte black / make the window transparent / restore the default material.
+  // These come before "remove <object>" so "remove the material from the plate" is not read as a deletion.
+  const MAT = `(${MATERIAL_PHRASES.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`;
+  const optTarget = (t?: string) => (t ? clean(t) : undefined);
+  if ((m = /^(?:restore|use|apply|set)\s+(?:the\s+)?default\s+material(?:\s+(?:on|for|of|to)\s+(.+))?$/.exec(s))
+    || (m = /^(?:remove|clear)\s+(?:the\s+)?material(?:\s+(?:from|of|on)\s+(.+))?$/.exec(s))) {
+    return cmd({ type: 'material', target: optTarget(m[1]), material: 'default' });
+  }
+  if ((m = /^reset\s+(?:the\s+)?(?:material|appearance)(?:\s+(?:of|on|for)\s+(.+))?$/.exec(s))) return cmd({ type: 'material', target: optTarget(m[1]), reset: true });
+  if ((m = /^(?:set|change|make)\s+(?:the\s+)?(?:material\s+)?(roughness|metalness|metallic|opacity|transparency)(?:\s+(?:of|on|for)\s+(.+?))?\s+(?:to\s+)?(\d+(?:\.\d+)?)\s*(%|percent)?$/.exec(s))) {
+    let v = Number(m[3]);
+    if (m[4] || v > 1) v /= 100; // "30%" and "30" both mean 0.3
+    const key = m[1] === 'metallic' ? 'metalness' : m[1] === 'transparency' ? 'opacity' : m[1] as 'roughness' | 'metalness' | 'opacity';
+    return cmd({ type: 'material', target: optTarget(m[2]), [key]: m[1] === 'transparency' ? Math.round((1 - v) * 1000) / 1000 : v });
+  }
+  if ((m = /^(?:make|turn)\s+(.+?)\s+(transparent|see[- ]through|translucent|opaque|solid)$/.exec(s))) {
+    return cmd({ type: 'material', target: clean(m[1]), opacity: /opaque|solid/.test(m[2]) ? 1 : m[2] === 'translucent' ? 0.6 : 0.35 });
+  }
+  if ((m = new RegExp(`^(?:make|set|change|turn)\\s+(.+?)\\s+(?:material\\s+)?(?:to\\s+|into\\s+)?(?:made of\\s+|out of\\s+)?${MAT}$`).exec(s))) {
+    return cmd({ type: 'material', target: clean(m[1]), material: parseMaterial(m[2]) ?? m[2] });
+  }
+  if ((m = new RegExp(`^(?:use|apply)\\s+${MAT}\\s+(?:for|on|to)\\s+(.+)$`).exec(s))) return cmd({ type: 'material', target: clean(m[2]), material: parseMaterial(m[1]) ?? m[1] });
+  if ((m = new RegExp(`^(?:make|set|change|turn|paint)\\s+(.+?)\\s+(?:to\\s+)?(matte|matt|flat|glossy|gloss|shiny)\\s+(${Object.keys(NAMED_COLORS).join('|')})$`).exec(s))) {
+    return cmd({ type: 'material', target: clean(m[1]), material: /^(matte|matt|flat)$/.test(m[2]) ? 'matte-paint' : 'glossy-paint', color: m[3] });
+  }
+
   // Must come before "remove <object>" so it is not read as deleting an object.
   if ((m = /^(?:remove|turn off)\s+(?:the\s+)?(?:smoothing|rounded edges|edge rounding)\s+(?:from|on)\s+(.+)$/.exec(s))) {
     return cmd(/smoothing/.test(m[0]) ? { type: 'finish', target: clean(m[1]), smooth: 0 } : { type: 'finish', target: clean(m[1]), bevel: 0 });
@@ -269,13 +297,7 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
   }
   if ((m = /^rename\s+(.+?)\s+to\s+(.+)$/.exec(s))) return cmd({ type: 'rename', target: clean(m[1]), name: clean(m[2]) });
 
-  // Blender finishes — make the desk top wood / use metal for the legs / round the edges of the plate 3 mm / smooth the knob
-  const MAT = '(plastic|metal|metallic|wood|wooden|glass|rubber|concrete)';
-  const matName = (w: string) => (w === 'wooden' ? 'wood' : w === 'metallic' ? 'metal' : w);
-  if ((m = new RegExp(`^(?:make|set|change|turn)\\s+(.+?)\\s+(?:material\\s+)?(?:to\\s+|into\\s+)?(?:made of\\s+|out of\\s+)?${MAT}$`).exec(s))) {
-    return cmd({ type: 'material', target: clean(m[1]), material: matName(m[2]) });
-  }
-  if ((m = new RegExp(`^use\\s+${MAT}\\s+(?:for|on)\\s+(.+)$`).exec(s))) return cmd({ type: 'material', target: clean(m[2]), material: matName(m[1]) });
+  // Rounded edges and smoothing — round the edges of the plate 3 mm / smooth the knob
   const unitOf = (u?: string) => (!u ? 'mm' : u.startsWith('c') ? 'cm' : u.startsWith('in') ? 'in' : 'mm');
   const LEN = '(\\d+(?:\\.\\d+)?)\\s*(mm|millimet(?:re|er)s?|cm|centimet(?:re|er)s?|in|inch(?:es)?)?';
   if ((m = new RegExp(`^(?:round|bevel|fillet)\\s+(?:the\\s+)?edges?\\s+(?:of|on)\\s+(.+?)\\s+(?:by\\s+|to\\s+)?${LEN}$`).exec(s))

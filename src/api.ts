@@ -1,6 +1,7 @@
 // Client for the VoiceCAD backend: live scene state over SSE plus command helpers.
 import { useEffect, useRef, useState } from 'react';
 import type { Command, CommandResult, SceneState } from '../shared/types';
+import { selectionTracker } from './selectionSync';
 
 export interface Toast {
   id: number;
@@ -29,15 +30,19 @@ async function post(path: string, body: unknown = {}): Promise<CommandResult> {
   return { ok: false, outcome: 'none', message } as CommandResult;
 }
 
+const selecting = selectionTracker<CommandResult, SceneState>();
+
 // Rejections come back over SSE as notices, so callers do not need to handle errors themselves.
 export const api = {
   command: (command: Command) => post('/api/command', { command, source: 'manual' }),
   text: (text: string) => post('/api/text', { text }),
   confirm: (operationId: string, revision: number) => post('/api/confirm', { operationId, revision, source: 'manual' }),
   cancel: (operationId: string) => post('/api/cancel', { operationId, source: 'manual' }),
-  select: (target: string | null, add = false) => post('/api/select', { target, add }),
+  select: (target: string | null, add = false) => selecting.track(post('/api/select', { target, add })),
   /** Replace (or, with add, extend) the selection with exactly these object ids — used by box selection. */
-  selectMany: (targets: string[], add = false) => post('/api/select', { target: null, targets, add }),
+  selectMany: (targets: string[], add = false) => selecting.track(post('/api/select', { target: null, targets, add })),
+  /** Waits for any selection still on its way to the backend; gives the state it returned, or null if none was. */
+  selectionSettled: () => selecting.settled(),
   undo: () => post('/api/undo', { source: 'manual' }),
   redo: () => post('/api/redo', { source: 'manual' }),
   setPrecision: (precision: boolean) => post('/api/mode', { precision }),

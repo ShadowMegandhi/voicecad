@@ -47,6 +47,22 @@ and resize already exist in `server/store.ts` (`groupMembers()` finds members by
 - `mcp/tools.ts`: `group_objects { name?, targets? }`, `ungroup { target }`; update descriptions of rotate / duplicate / rename / select to say a design name is accepted.
 - Tests: `tests/grouping.test.ts` covering the 25-step acceptance list in the brief that applies to flat groups.
 
+## Professional interactions and materials (branch `feat/pro-interactions-materials`)
+
+| Task | Status | Evidence / next change |
+| --- | --- | --- |
+| P0 Delete / Backspace key | Done and verified | Browser: single, multi, group, cancel, confirm, undo, redo, Rapid Mode, click-then-Delete at once. `tests/pro-interactions.test.ts`. |
+| P0 Hold Z + drag box select | Done and verified | Browser: both directions, Shift-add, Escape, early key release, release outside, blur. Tests cover the projection maths. |
+| P0 Shortcuts never fire while typing | Done and verified | Browser: Z, Backspace, Delete in the command field. Tests: `isTyping`. |
+| P0 Shortcut reference | Done and verified | Toolbar keyboard button and `?`. |
+| P1 Material presets, PBR, inspector, multi-selection, undo | Done and verified | Browser + tests. |
+| P2 Procedural textures and mapping controls | Done and verified | Ten patterns; scale and rotation; survives resize. |
+| P2 Typed and voice (MCP `set_material`, select all, delete / duplicate selection) | Done; typed verified by tests, voice not run | Run through VoiceOS. |
+| P2 Blender material sync | Done, not verified | Run `scripts/verify-blender-bridge.py` in Blender and look at a walnut, a glass and a chrome object. |
+| P3 Custom texture upload | Not started | Needs per-project image storage next to imported meshes (`/api/import/model` is the pattern), size and type checks, and a texture reference in `appearance`. |
+| P3 Texture images in Blender / GLB | Not started | Would need the tiles uploaded to Blender as images; today Blender uses its own procedural stand-ins. |
+| Live marquee screenshot | Not captured | The screenshot tool blurs the window, which (correctly) cancels the drag. |
+
 ## Not started — designed, not built
 
 | Task | Design | Acceptance |
@@ -54,7 +70,7 @@ and resize already exist in `server/store.ts` (`groupMembers()` finds members by
 | Nested groups | Replace the flat label with `parentId` on objects plus a `groups` table (`id`, `name`, `parentId`); keep world coordinates on objects so nothing needs transform composition; reject cycles; `groupMembers` becomes recursive. | A group inside a group moves with its parent; ungrouping the inner group leaves parts in the outer one. |
 | Lock / hide | `locked` and `hidden` flags per group/object in the store; locked members reject geometry commands with a clear message; hidden ones are skipped by the viewport and by export only if the user asks. | A locked group cannot be changed by any input source. |
 | Saved assemblies | Export a group as JSON (parts with positions relative to the group's base centre); import through the same Zod validation as `assembly`. | A saved desk can be dropped into a new scene as one proposal. |
-| Box selection, drag-and-drop reparenting | Viewport rubber band → `select` with several targets; drag row onto group row → `group` with that name. | — |
+| Drag-and-drop reparenting | Drag row onto group row → `group` with that name. (Box selection is done.) | — |
 | Blender hierarchy | Create a child collection per group inside the VoiceCAD collection in `blender/voicecad_bridge.py`; must be run in Blender to verify. | Group appears as a collection; ungroup moves objects back. |
 | Change one overall size of a design | See `docs/TOOLS.md` item 4. | "make the desk wider" changes width only. |
 | Everything in `docs/TOOLS.md` "Next" | Pattern, mirror, align, gizmos, tube/torus/rounded box, filled profile, revolve, open/save, OBJ/GLB, ortho/measure, materials. | Per item there. |

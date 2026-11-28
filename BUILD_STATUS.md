@@ -1,14 +1,14 @@
 # Build status
 
-Updated 2026-11-28 ~2:15 pm EST.
+Updated 2026-11-28 ~4:30 pm EST.
 
-- **Branch:** `feat/grouping` (from `main` at `d4be944`)
-- **Last checkpoint:** grouping complete in store, UI, typed and MCP (G1–G6); pull request open against `main`, not merged
-- **`npm run check`:** passes (typecheck, 169 tests, build)
-- **Hosted site:** serving `main`
-- **Current focus:** hand-verification of the grouping UI items listed under G4/G5 in `REMAINING_TASKS.md`
+- **Branch:** `feat/pro-interactions-materials` (from `origin/main` at `35223df`, with `origin/feat/box-select-ungroup-delete` merged in)
+- **Last checkpoint:** professional interactions (Z box-select, Delete key, shortcuts + reference) and the material system (36 presets, textures, inspector, typed/voice, Blender payload); pushed, not merged
+- **`npm run check`:** passes (typecheck, 243 tests, build)
+- **Hosted site:** serving `main` (none of this is live until the branch is merged)
+- **Current focus:** owner review of this branch; see section M of `HANDOFF.md`
 - **Blockers:** none
-- **Unverified:** real VoiceOS speech, Blender window, new Blender shape builders
+- **Unverified:** the Blender side of materials (Blender is not installed on the build machine — the add-on only compiles), real VoiceOS speech, custom texture upload (not built)
 
 ## Milestones today (all merged to `main`)
 
