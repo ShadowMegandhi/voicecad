@@ -1,6 +1,7 @@
 // Home page of the hosted site ("/"): start a new project, reopen ones saved in this browser, or open a shared link.
-import { ArrowRight, Box, Link2, Mic, Pencil, Plus, Trash2, Wand2 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { ArrowRight, Box, FileUp, Link2, Mic, Pencil, Plus, Trash2, Wand2 } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { MODEL_ACCEPT, fileKind, parseModel, uploadModel, uploadProjectFile } from './importModel';
 import {
   DEFAULT_PROJECT_NAME, loadProjects, newProjectId, parseProjectRef, removeProject, renameProject, upsertProject,
   type SavedProject,
@@ -46,6 +47,7 @@ export default function Home() {
         <Hero onCreated={setProjects} />
         <ProjectList projects={projects} setProjects={setProjects} />
         <OpenShared />
+        <OpenFile onCreated={setProjects} />
         <ConnectInfo />
       </main>
     </div>
@@ -258,6 +260,62 @@ function OpenShared() {
         />
         <button type="submit" className="btn"><Link2 size={14} /> Open</button>
       </form>
+      {error && <p className="home-error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+/** Open a file from this computer as a NEW project: a VoiceCAD project file, or a 3D model (STL, OBJ, GLB, PLY). */
+function OpenFile({ onCreated }: { onCreated: (p: SavedProject[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const open = async (file: File | undefined) => {
+    if (!file || busy) return;
+    setError(null);
+    const kind = fileKind(file);
+    if (!kind) { setError('Choose a VoiceCAD project (.json) or a 3D model: STL, OBJ, GLB or PLY.'); return; }
+    const id = newProjectId();
+    const base = projectBase(id);
+    const title = file.name.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' ').trim().slice(0, 80) || DEFAULT_PROJECT_NAME;
+    try {
+      let name = title;
+      if (kind === 'project') {
+        setBusy('Opening the project…');
+        const r = await uploadProjectFile(base, file);
+        if (!r.ok) throw new Error(r.message ?? 'That project file could not be opened.');
+        name = r.name && r.name !== DEFAULT_PROJECT_NAME ? r.name : await renameProject(base, title);
+      } else {
+        setBusy('Reading the model…');
+        const model = await parseModel(file);
+        setBusy('Uploading the model…');
+        name = await renameProject(base, title);
+        const r = await uploadModel(base, model);
+        if (!r.ok) throw new Error(r.message ?? 'That model could not be imported.');
+      }
+      onCreated(upsertProject({ id, name, openedAt: Date.now() }));
+      window.location.assign(base);
+    } catch (e) {
+      setBusy(null);
+      setError(e instanceof Error ? e.message : 'That file could not be opened.');
+    } finally {
+      if (input.current) input.current.value = '';
+    }
+  };
+
+  return (
+    <section className="home-section">
+      <h2>Open a file</h2>
+      <input ref={input} type="file" accept={`.json,${MODEL_ACCEPT}`} hidden onChange={(e) => void open(e.target.files?.[0])} />
+      <div className="home-open-file">
+        <button type="button" className="btn" onClick={() => input.current?.click()} disabled={Boolean(busy)}>
+          <FileUp size={14} /> {busy ?? 'Choose a file'}
+        </button>
+        <span className="home-hint">
+          A VoiceCAD project (.json from Export → Project JSON) or a 3D model: STL, OBJ, GLB, PLY. It opens as a new project; a model waits for you to confirm it.
+        </span>
+      </div>
       {error && <p className="home-error" role="alert">{error}</p>}
     </section>
   );

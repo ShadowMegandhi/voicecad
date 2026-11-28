@@ -73,8 +73,10 @@ export function useScene() {
       else if (e.type === 'notice') notify(e.level, e.message);
     };
     const onNotice = (e: Event) => notify('error', String((e as CustomEvent).detail));
+    const onInfo = (e: Event) => notify('info', String((e as CustomEvent).detail));
     window.addEventListener('voicecad-notice', onNotice);
-    return () => { es.close(); window.removeEventListener('voicecad-notice', onNotice); };
+    window.addEventListener('voicecad-info', onInfo);
+    return () => { es.close(); window.removeEventListener('voicecad-notice', onNotice); window.removeEventListener('voicecad-info', onInfo); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

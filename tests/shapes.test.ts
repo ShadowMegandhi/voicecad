@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCommand } from '../server/parser';
 import { SceneStore } from '../server/store';
 import { DIM_KEYS, extents, volume } from '../shared/geometry';
-import { SHAPE_DEFS, SHAPES } from '../shared/shapes';
+import { CREATABLE_SHAPES, SHAPE_DEFS, SHAPES } from '../shared/shapes';
 import { exportStl, makeGeometry } from '../shared/stl';
 import type { Command, CommandMeta, Dimensions } from '../shared/types';
 
@@ -25,7 +25,7 @@ function meshVolume(g: THREE.BufferGeometry): number {
   return sum;
 }
 
-describe.each(SHAPES)('shape: %s', (shape) => {
+describe.each(CREATABLE_SHAPES)('shape: %s', (shape) => {
   const create = (): Command => ({ type: 'create', shape, name: 'part', ...dimsFor(shape) });
   const made = () => {
     const s = new SceneStore();

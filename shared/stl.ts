@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import { extents } from './geometry';
+import { getImportedMesh } from './imported';
 import { SUZANNE_INDICES, SUZANNE_POSITIONS } from './suzanne';
 import type { Axis, CadObject } from './types';
 
@@ -37,10 +38,26 @@ function drilledGeometry(o: Pick<CadObject, 'shape' | 'dimensions' | 'holes'>): 
   return g;
 }
 
-export function makeGeometry(o: Pick<CadObject, 'shape' | 'dimensions'> & { holes?: CadObject['holes'] }): THREE.BufferGeometry {
+export function makeGeometry(o: Pick<CadObject, 'shape' | 'dimensions'> & { holes?: CadObject['holes']; meshId?: string }): THREE.BufferGeometry {
   const d = o.dimensions;
   if (o.holes?.length) return drilledGeometry({ ...o, holes: o.holes });
   switch (o.shape) {
+    case 'import': {
+      // The file's mesh, stretched from its unit box to the object's size. Until it has loaded, a plain box stands in.
+      const mesh = getImportedMesh(o.meshId);
+      if (!mesh) return new THREE.BoxGeometry(d.width!, d.height!, d.depth!);
+      const p = new Float32Array(mesh.positions.length);
+      for (let i = 0; i < p.length; i += 3) {
+        p[i] = mesh.positions[i] * d.width!;
+        p[i + 1] = mesh.positions[i + 1] * d.height!;
+        p[i + 2] = mesh.positions[i + 2] * d.depth!;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+      g.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+      g.computeVertexNormals();
+      return g;
+    }
     case 'box':
       return new THREE.BoxGeometry(d.width!, d.height!, d.depth!);
     case 'cylinder':

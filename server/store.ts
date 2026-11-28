@@ -12,6 +12,7 @@ import type {
 } from '../shared/types';
 import { BLENDER_EXPORT_FORMATS, MATERIALS, MAX_BEVEL_MM, MAX_SMOOTH, SHAPES } from '../shared/types';
 import { meshKey, needsBlenderMesh } from '../shared/finish';
+import { MESH_ID_RE } from '../shared/imported';
 import { UnitError, fmt, fmtMm, toMm } from '../shared/units';
 
 /** A validation failure. The message is shown to the user and returned over MCP. */
@@ -190,6 +191,79 @@ export class SceneStore {
       : { ...j, status: 'ready' as const, size: result.size }));
     this.publish();
     return true;
+  }
+
+  /**
+   * Open a project file (the "Project JSON" export) into this EMPTY project. Every object is re-validated;
+   * nothing from the file is trusted. Throws CadError with a readable reason if the file is not usable.
+   */
+  importProject(data: unknown): { objects: number; name: string } {
+    if (this.objects.length > 0 || this.pending) throw new CadError('A project file opens as a new project. Open it from the home page.');
+    const d = data as { app?: unknown; objects?: unknown; project?: unknown; projectName?: unknown } | null;
+    if (!d || d.app !== 'VoiceCAD' || !Array.isArray(d.objects)) throw new CadError('That is not a VoiceCAD project file (use Export → Project JSON to make one).');
+    if (d.objects.length > 500) throw new CadError('That project has too many objects (limit 500).');
+    const num = (v: unknown, label: string) => {
+      if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 1e7) throw new CadError(`The project file has a bad number (${label}).`);
+      return v;
+    };
+    const vec = (v: unknown, label: string): Vec3 => {
+      const o = (v ?? {}) as Partial<Vec3>;
+      return { x: num(o.x, `${label} X`), y: num(o.y, `${label} Y`), z: num(o.z, `${label} Z`) };
+    };
+    const names = new Set<string>();
+    const objects: CadObject[] = d.objects.map((raw, i) => {
+      const r = (raw ?? {}) as Record<string, unknown>;
+      const shape = String(r.shape ?? '') as Shape;
+      if (!SHAPES.includes(shape)) throw new CadError(`The project file uses an unknown shape "${String(r.shape)}".`);
+      const def = shapeDef(shape);
+      const src = (r.dimensions ?? {}) as Dimensions;
+      const dimensions: Dimensions = {};
+      for (const k of def.dims) {
+        const v = num(src[k], `${k} of object ${i + 1}`);
+        if (v <= 0) throw new CadError(`The project file has a size that is not above 0 (object ${i + 1}).`);
+        dimensions[k] = v;
+      }
+      const rule = def.check?.(dimensions);
+      if (rule) throw new CadError(`Object ${i + 1} in the project file: ${rule}`);
+      let name = String(r.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) || `${cap(shape)} ${i + 1}`;
+      while (names.has(name.toLowerCase())) name = `${name} (${i + 1})`;
+      names.add(name.toLowerCase());
+      const obj: CadObject = {
+        id: `obj_${i + 1}`, name, shape, dimensions,
+        position: vec(r.position, 'position'), rotation: vec(r.rotation, 'rotation'),
+        color: parseColor(String(r.color ?? '')) ?? DEFAULT_COLOR, holes: [],
+      };
+      if (shape === 'import') {
+        if (!MESH_ID_RE.test(String(r.meshId ?? ''))) throw new CadError(`Object ${i + 1} is an imported model but its mesh is missing from the file.`);
+        obj.meshId = String(r.meshId);
+      }
+      for (const h of Array.isArray(r.holes) ? r.holes.slice(0, 50) : []) {
+        const hh = (h ?? {}) as Partial<Hole>;
+        const axis = String(hh.axis) as Axis;
+        if (axis !== 'x' && axis !== 'y' && axis !== 'z') throw new CadError(`Object ${i + 1} has a hole with a bad axis.`);
+        const hole: Hole = { diameter: num(hh.diameter, 'hole diameter'), axis, offset: vec(hh.offset, 'hole offset') };
+        const problem = hole.diameter <= 0 ? 'Hole diameter must be above 0.' : holeProblem(obj, hole, obj.holes);
+        if (problem) throw new CadError(`Object ${i + 1} in the project file: ${problem}`);
+        obj.holes.push(hole);
+      }
+      if (typeof r.group === 'string' && r.group.trim()) obj.group = r.group.trim().slice(0, 60);
+      if (MATERIALS.includes(r.material as MaterialName)) obj.material = r.material as MaterialName;
+      if (typeof r.bevel === 'number' && r.bevel > 0 && r.bevel <= MAX_BEVEL_MM) obj.bevel = r.bevel;
+      if (typeof r.smooth === 'number' && Number.isInteger(r.smooth) && r.smooth > 0 && r.smooth <= MAX_SMOOTH) obj.smooth = r.smooth;
+      return obj;
+    });
+    this.objects = objects;
+    this.nextObject = objects.length + 1;
+    this.selectedId = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.blenderMeshes = {};
+    this.revision++;
+    const name = String(d.project ?? d.projectName ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (name) this.projectName = name;
+    this.log({ source: 'manual' }, `Opened a project file (${objects.length} object${objects.length === 1 ? '' : 's'})`, 'committed');
+    this.publish();
+    return { objects: objects.length, name: this.projectName };
   }
 
   /** Exact parametric project state. Pending (unconfirmed) geometry is never exported. */
@@ -451,8 +525,9 @@ export class SceneStore {
       ...DIM_KEYS[obj.shape].map((k) => ({ label: cap(k), from: null, to: fmtMm(obj.dimensions[k]!) })),
       { label: 'Position', from: null, to: posText(obj.position) },
     ];
-    return this.makeOp('create', meta, `${verb} ${obj.shape}`,
-      `${verb} ${obj.shape} "${obj.name}": ${dimsText(obj.shape, obj.dimensions)}`, null, obj, changes);
+    const what = obj.shape === 'import' ? 'model' : obj.shape;
+    return this.makeOp('create', meta, `${verb} ${what}`,
+      `${verb} ${what} "${obj.name}": ${dimsText(obj.shape, obj.dimensions)}`, null, obj, changes);
   }
 
   /** Members of a multi-part design, when `ref` is exactly a design name (and not an object name). */
@@ -514,8 +589,13 @@ export class SceneStore {
         if (!SHAPES.includes(shape)) {
           throw new CadError(`Unsupported shape "${cmd.shape}". Supported shapes: ${SHAPES.join(', ')}.`);
         }
+        // An imported model can only come from an uploaded file (server/app.ts stores the mesh and passes its id).
+        const meshId = shape === 'import' ? String(cmd.meshId ?? '') : undefined;
+        if (shape === 'import' && !MESH_ID_RE.test(meshId!)) {
+          throw new CadError('An imported model needs a file: use "Import 3D model" under the command box (STL, OBJ, GLB or PLY).');
+        }
         const dimensions = this.resolveDims(shape, cmd);
-        const name = cmd.name?.trim() || this.uniqueName(`${cap(shape)} ${this.nextObject}`);
+        const name = cmd.name?.trim() || this.uniqueName(`${shape === 'import' ? 'Model' : cap(shape)} ${this.nextObject}`);
         this.assertNameFree(name);
         const color = cmd.color === undefined ? DEFAULT_COLOR : parseColor(cmd.color);
         if (!color) throw new CadError(`Unsupported colour "${cmd.color}". Use a common colour name or #rrggbb.`);
@@ -529,8 +609,9 @@ export class SceneStore {
         };
         const obj: CadObject = {
           id: `obj_${this.nextObject}`, name, shape, dimensions, position, rotation: { x: 0, y: 0, z: 0 }, color, holes: [],
+          ...(meshId ? { meshId } : {}),
         };
-        return this.newObjectOp(meta, obj, 'Create');
+        return this.newObjectOp(meta, obj, shape === 'import' ? 'Import' : 'Create');
       }
 
       case 'table': {

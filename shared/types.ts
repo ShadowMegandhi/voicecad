@@ -39,6 +39,8 @@ export interface CadObject {
   holes: Hole[];
   /** Name of the multi-part design this object belongs to (e.g. "desk"), if any. */
   group?: string;
+  /** For an imported model (shape "import"): id of its mesh, stored beside the project. */
+  meshId?: string;
   /** Surface material (Blender applies a real material; the web shows a matching look). */
   material?: MaterialName;
   /** Rounded edges: bevel width in mm, built by Blender's Bevel modifier. 0 / missing = sharp. */
@@ -189,7 +191,7 @@ export type PartInput = LengthInput & {
 };
 
 export type Command =
-  | ({ type: 'create'; shape: string; name?: string; position?: Partial<Vec3>; color?: string } & LengthInput)
+  | ({ type: 'create'; shape: string; name?: string; position?: Partial<Vec3>; color?: string; meshId?: string } & LengthInput)
   | ({ type: 'modify'; target?: string } & LengthInput)
   | { type: 'move'; target?: string; x?: number; y?: number; z?: number; relative?: boolean; unit?: string }
   | { type: 'rotate'; target?: string; axis: string; angle: number; relative?: boolean }

@@ -1,10 +1,11 @@
 // "Upload image (reference)" under the command box. The picture is attached to the project and the AI designer
 // (Claude) sees it with every design request — typed or spoken through VoiceOS — e.g. "make a chair like this".
 // Images are downscaled in the browser first so uploads stay small and fast.
-import { ImagePlus, X } from 'lucide-react';
+import { Box, ImagePlus, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ReferenceInfo } from '../shared/types';
-import { apiUrl } from './api';
+import { API_BASE, apiUrl } from './api';
+import { MODEL_ACCEPT, parseModel, uploadModel } from './importModel';
 
 const MAX_SIDE = 1280; // plenty for Claude to read shapes and proportions
 const notice = (detail: string) => window.dispatchEvent(new CustomEvent('voicecad-notice', { detail }));
@@ -29,6 +30,8 @@ async function shrink(file: File): Promise<{ dataUrl: string; width: number; hei
 export function ReferenceImage({ reference, aiEnabled }: { reference: ReferenceInfo | null; aiEnabled: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const modelInput = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
 
   const upload = async (file: File | undefined) => {
     if (!file) return;
@@ -53,9 +56,30 @@ export function ReferenceImage({ reference, aiEnabled }: { reference: ReferenceI
 
   const remove = () => void fetch(apiUrl('/api/reference/clear'), { method: 'POST' }).catch(() => notice('Could not remove the picture.'));
 
+  // A 3D model file becomes an object in the project: it arrives as a normal proposal to confirm.
+  const importModel = async (file: File | undefined) => {
+    if (!file) return;
+    setImporting(true);
+    try {
+      const model = await parseModel(file);
+      const r = await uploadModel(API_BASE, model);
+      if (!r.ok) notice(r.message ?? 'That model could not be imported.');
+      else window.dispatchEvent(new CustomEvent('voicecad-info', { detail: `${model.name}: ${model.triangles.toLocaleString('en')} triangles. ${model.notes.join('. ')}. Check the size, then confirm.` }));
+    } catch (e) {
+      notice(e instanceof Error ? e.message : 'That file could not be read.');
+    } finally {
+      setImporting(false);
+      if (modelInput.current) modelInput.current.value = '';
+    }
+  };
+
   return (
     <div className="ref-bar">
       <input ref={input} type="file" accept="image/*" hidden onChange={(e) => void upload(e.target.files?.[0])} />
+      <input ref={modelInput} type="file" accept={MODEL_ACCEPT} hidden onChange={(e) => void importModel(e.target.files?.[0])} />
+      <button type="button" className="btn ref-btn" onClick={() => modelInput.current?.click()} disabled={importing} title="Add a model file to this project: STL, OBJ, GLB or PLY">
+        <Box size={14} /> {importing ? 'Importing…' : 'Import 3D model'}
+      </button>
       {reference ? (
         <div className="ref-chip">
           <img src={`${apiUrl('/api/reference')}?v=${reference.addedAt}`} alt="Reference" />

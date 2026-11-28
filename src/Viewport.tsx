@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { aabbHalf, extents } from '../shared/geometry';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { makeGeometry } from '../shared/stl';
+import { decodeMesh, getImportedMesh, registerImportedMesh } from '../shared/imported';
 import type { CadObject, SceneState } from '../shared/types';
 import { fmt } from '../shared/units';
 import { MATERIAL_LOOK, needsBlenderMesh } from '../shared/finish';
@@ -24,8 +25,37 @@ export interface ViewRequest {
   nonce: number;
 }
 
+/** Fetch an imported model's mesh once per project and remember it; returns true when it is ready to draw. */
+const importLoads = new Map<string, Promise<boolean>>();
+function useImportedMesh(o: CadObject): boolean {
+  const id = o.shape === 'import' ? o.meshId : undefined;
+  const [ready, setReady] = useState(() => Boolean(getImportedMesh(id)));
+  useEffect(() => {
+    if (!id) return;
+    if (getImportedMesh(id)) { setReady(true); return; }
+    setReady(false);
+    const cacheKey = `${API_BASE}|${id}`;
+    if (!importLoads.has(cacheKey)) {
+      importLoads.set(cacheKey, fetch(apiUrl(`/api/import/model/${id}`))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((wire) => {
+          const mesh = wire ? decodeMesh(wire) : 'missing';
+          if (typeof mesh === 'string') { importLoads.delete(cacheKey); return false; }
+          registerImportedMesh(id, mesh);
+          return true;
+        })
+        .catch(() => { importLoads.delete(cacheKey); return false; }));
+    }
+    let live = true;
+    void importLoads.get(cacheKey)!.then((ok) => { if (live && ok) setReady(true); });
+    return () => { live = false; };
+  }, [id]);
+  return ready;
+}
+
 function useGeometry(o: CadObject) {
-  const key = `${o.shape}:${JSON.stringify(o.dimensions)}:${JSON.stringify(o.holes)}`;
+  const imported = useImportedMesh(o);
+  const key = `${o.shape}:${JSON.stringify(o.dimensions)}:${JSON.stringify(o.holes)}:${o.meshId ?? ''}:${imported}`;
   // Geometry is regenerated from the exact parametric dimensions — meshes are never scaled.
   const geometry = useMemo(() => makeGeometry(o), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => geometry.dispose(), [geometry]);
@@ -145,7 +175,7 @@ function Solid({ o, selected, deleting, inert, blenderKey }: { o: CadObject; sel
           opacity={deleting ? 0.8 : look?.opacity ?? 1}
           depthWrite={look?.opacity === undefined}
         />
-        {o.shape !== 'monkey' && !fromBlender && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#15181c'} />}
+        {o.shape !== 'monkey' && o.shape !== 'import' && !fromBlender && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#15181c'} />}
         {fromBlender && (o.bevel ?? 0) > 0 && !o.smooth && <Edges threshold={35} color={deleting ? '#ffe4e6' : '#15181c'} />}
         {(selected || deleting) && (
           <Outlines thickness={1.1} color={deleting ? RED : SILVER} />

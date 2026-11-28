@@ -298,5 +298,35 @@ for fmt in ("glb", "fbx", "obj"):
 check("export restored the user's selection (cutters untouched, previews never selected)",
       not any(o.select_get() for o in bpy.data.collections["VoiceCAD"].objects if o.get("voicecad_cutter")))
 
+print("7. imported model (a file added on the website) is fetched and built at its size")
+import array
+import base64
+
+# A tetrahedron in the import wire format: unit box centred on the origin, VoiceCAD axes (Y up).
+tetra_pos = array.array("f", [-0.5, -0.5, -0.5, 0.5, -0.5, -0.5, -0.5, 0.5, -0.5, -0.5, -0.5, 0.5])
+tetra_idx = array.array("I", [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3])
+wire = {"positions": base64.b64encode(tetra_pos.tobytes()).decode(), "indices": base64.b64encode(tetra_idx.tobytes()).decode()}
+r = api("/api/import/model", {"name": "tetra part.stl", "mesh": wire, "width": 30, "height": 60, "depth": 90})
+check("import accepted as a proposal", r.get("ok") and r.get("outcome") == "pending", r.get("message", ""))
+p = sync()
+prev = [o for o in bpy.data.collections["VoiceCAD"].objects if str(o.get("voicecad_id", "")).startswith(bridge.PREVIEW_ID)]
+check("import preview is the real model (4 faces), not a placeholder box", len(prev) == 1 and len(prev[0].data.polygons) == 4,
+      str([len(o.data.polygons) for o in prev]))
+say("confirm")
+p = sync()
+imp = next((o for o in p["objects"] if o["shape"] == "import"), None)
+check("confirmed import is in the scene with a mesh id", bool(imp and imp.get("meshId")))
+if imp:
+    lo, hi, vol = measure(blender_objects()[imp["id"]])
+    size = [round(hi[i] - lo[i], 3) for i in range(3)]
+    check("Blender built it at 30 x 60 x 90 mm (VoiceCAD X, Y, Z), resting on the ground", size == [30, 60, 90] and abs(lo[1]) < 1e-3,
+          "size %s, bottom at Y %.3f" % (size, lo[1]))
+    check("its volume is the tetrahedron's (27000 mm3) - faces the right way out", abs(vol - 27000) < 1, "%.1f" % vol)
+    command({"type": "modify", "target": imp["name"], "height": 120})
+    say("confirm")
+    sync()
+    lo, hi, vol = measure(blender_objects()[imp["id"]])
+    check("resizing by voice stretches the model (height 120 mm)", abs((hi[1] - lo[1]) - 120) < 1e-3, "%.3f" % (hi[1] - lo[1]))
+
 print("\n%s" % ("ALL CHECKS PASSED" if not failures else "%d CHECK(S) FAILED: %s" % (len(failures), failures)))
 sys.exit(1 if failures else 0)

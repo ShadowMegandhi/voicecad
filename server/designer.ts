@@ -10,7 +10,7 @@ import { SHAPE_DEFS, SHAPES } from '../shared/shapes';
 import type { Command } from '../shared/types';
 
 // Every registered solid the designer may use as a part (the free-form monkey mesh is not a building block).
-const PART_SHAPES = SHAPES.filter((k) => k !== 'monkey');
+const PART_SHAPES = SHAPES.filter((k) => k !== 'monkey' && k !== 'import');
 const PART_SHAPE_LIST = PART_SHAPES.map((k) => `${k} — ${SHAPE_DEFS[k].description} Needs: ${SHAPE_DEFS[k].hint}.`).join('\n  ');
 
 // An OpenRouter key (sk-or-...) is also accepted: OpenRouter serves an Anthropic-compatible

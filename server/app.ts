@@ -5,7 +5,8 @@ import { SHAPES } from '../shared/types';
 import { AI_MODEL, type Complete, type RefImage, aiConfigured, claudeComplete, design, explainAiError } from './designer';
 import { toMm } from '../shared/units';
 import { normalize, parseCommand, stripPolite } from './parser';
-import { SceneStore, type StoreEvent } from './store';
+import { CadError, SceneStore, type StoreEvent } from './store';
+import { type ImportedMeshWire, MESH_ID_RE, decodeMesh } from '../shared/imported';
 import { MAX_EXPORT_BYTES, MAX_MESH_TRIANGLES, meshKey } from '../shared/finish';
 
 const SOURCES: CommandSource[] = ['mcp', 'text', 'manual'];
@@ -86,7 +87,8 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
   // Blender uploads (finished meshes, exported files) and reference pictures are larger than any normal request.
   const smallJson = express.json({ limit: '100kb' });
   const largeJson = express.json({ limit: '6mb' });
-  const isLarge = (req: Request) => req.method === 'POST' && (req.path.startsWith('/api/blender/') || req.path === '/api/reference');
+  const isLarge = (req: Request) => req.method === 'POST'
+    && (req.path.startsWith('/api/blender/') || req.path.startsWith('/api/import/') || req.path === '/api/reference');
   app.use((req, res, next) => (isLarge(req) ? largeJson : smallJson)(req, res, next));
 
   /** Build command metadata. Tool calls from the MCP server identify themselves with headers. */
@@ -209,9 +211,67 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
     res.json({ ok: true, state: store.getState() });
   });
 
-  app.get('/api/export/json', (_req, res) => {
+  // Project JSON. Imported models' meshes travel inside the file, so it opens anywhere as a complete project.
+  app.get('/api/export/json', async (_req, res) => {
+    const project = store.exportProject();
+    const meshes: Record<string, ImportedMeshWire> = {};
+    for (const o of project.objects) {
+      if (!o.meshId || meshes[o.meshId]) continue;
+      const raw = await blobs.get(`import:${o.meshId}`);
+      if (raw) meshes[o.meshId] = JSON.parse(raw) as ImportedMeshWire;
+    }
     res.setHeader('Content-Disposition', 'attachment; filename="voicecad-project.json"');
-    res.json(store.exportProject());
+    res.json(Object.keys(meshes).length ? { ...project, meshes } : project);
+  });
+
+  // ---------- importing files: 3D models (into this project) and project files (into an empty project) ----------
+
+  const newMeshId = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+  // A model file, already read and normalised in the browser (src/importModel.ts). It becomes a normal proposal.
+  app.post('/api/import/model', async (req, res) => {
+    const b = (req.body ?? {}) as { name?: unknown; mesh?: unknown; width?: unknown; height?: unknown; depth?: unknown };
+    const mesh = decodeMesh(b.mesh);
+    if (typeof mesh === 'string') return res.status(400).json({ ok: false, message: mesh });
+    const meshId = newMeshId();
+    await blobs.set(`import:${meshId}`, JSON.stringify(b.mesh), MESH_TTL_S);
+    const base = String(b.name ?? '').replace(/\.[a-z0-9]+$/i, '').replace(/[^\w .()-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || 'model';
+    const taken = new Set(store.getState().objects.map((o) => o.name.toLowerCase()));
+    let name = base;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+    send(res, store.execute(
+      { type: 'create', shape: 'import', name, meshId, width: b.width as number, height: b.height as number, depth: b.depth as number },
+      { source: 'manual', typedText: `import ${String(b.name ?? 'model').slice(0, 80)}` },
+    ));
+  });
+
+  app.get('/api/import/model/:meshId', async (req, res) => {
+    const raw = MESH_ID_RE.test(req.params.meshId) ? await blobs.get(`import:${req.params.meshId}`) : null;
+    if (!raw) return res.status(404).json({ ok: false, message: 'That model is not stored with this project.' });
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.type('application/json').send(raw);
+  });
+
+  // A "Project JSON" export, opened as this (empty) project. Used by the home page's "Open a file".
+  app.post('/api/import/project', async (req, res) => {
+    const data = (req.body as { project?: unknown } | undefined)?.project as { meshes?: unknown } | undefined;
+    try {
+      const meshes = (data?.meshes && typeof data.meshes === 'object' ? data.meshes : {}) as Record<string, unknown>;
+      for (const [id, wire] of Object.entries(meshes)) {
+        if (!MESH_ID_RE.test(id)) throw new CadError('The project file has a damaged model.');
+        const mesh = decodeMesh(wire);
+        if (typeof mesh === 'string') throw new CadError(`A model in the project file could not be read: ${mesh}`);
+      }
+      const objects = ((data as { objects?: { shape?: unknown; meshId?: unknown }[] } | undefined)?.objects ?? []);
+      if (Array.isArray(objects) && objects.some((o) => o?.shape === 'import' && !(String(o.meshId) in meshes))) {
+        throw new CadError('The project file is missing the data for one of its imported models.');
+      }
+      const result = store.importProject(data);
+      for (const [id, wire] of Object.entries(meshes)) await blobs.set(`import:${id}`, JSON.stringify(wire), MESH_TTL_S);
+      res.json({ ok: true, ...result });
+    } catch (e) {
+      res.status(422).json({ ok: false, message: e instanceof CadError ? e.message : 'That project file could not be opened.' });
+    }
   });
 
   // Polled by the VoiceCAD Blender add-on (blender/voicecad_bridge.py). Each poll doubles as its heartbeat.

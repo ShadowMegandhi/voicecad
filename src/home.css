@@ -56,3 +56,8 @@
   flex: none; width: 30px; height: 30px; border-radius: var(--r); display: grid; place-items: center;
   background: var(--inset); border: 1px solid var(--line-strong); color: var(--accent);
 }
+
+/* Open a file (project .json or 3D model) */
+.home-open-file { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.home-open-file .btn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.home-hint { flex: 1; min-width: 220px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }

@@ -8,8 +8,8 @@ import type { CadObject, MaterialName } from './types';
 export const needsBlenderMesh = (o: Pick<CadObject, 'bevel' | 'smooth'>): boolean => (o.bevel ?? 0) > 0 || (o.smooth ?? 0) > 0;
 
 /** Fingerprint of the object's local shape (not its position/rotation/colour). */
-export function meshKey(o: Pick<CadObject, 'shape' | 'dimensions' | 'holes' | 'bevel' | 'smooth'>): string {
-  const text = JSON.stringify([o.shape, o.dimensions, o.holes, o.bevel ?? 0, o.smooth ?? 0]);
+export function meshKey(o: Pick<CadObject, 'shape' | 'dimensions' | 'holes' | 'bevel' | 'smooth' | 'meshId'>): string {
+  const text = JSON.stringify([o.shape, o.dimensions, o.holes, o.bevel ?? 0, o.smooth ?? 0, ...(o.meshId ? [o.meshId] : [])]);
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
   return h.toString(36);

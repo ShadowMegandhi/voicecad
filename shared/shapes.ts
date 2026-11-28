@@ -110,7 +110,20 @@ export const SHAPE_DEFS = {
     volume: () => null,
     area: () => null,
   },
+  import: {
+    label: 'Imported model', category: 'Organic',
+    description: 'A model from an STL, OBJ, GLB or PLY file. Added with "Import 3D model", not from a description; its overall size can be changed.',
+    dims: ['width', 'height', 'depth'],
+    hint: 'overall width (X), height (Y), depth (Z) of the imported model — the model is stretched to fit',
+    blender: true,
+    extents: (d) => ({ x: d.width!, y: d.height!, z: d.depth! }),
+    volume: () => null,
+    area: () => null,
+  },
 } as const satisfies Record<string, ShapeDef>;
+
+/** Shapes a person or the AI can create from words or the shape library (an imported model needs a file). */
+export const CREATABLE_SHAPES = (Object.keys(SHAPE_DEFS) as (keyof typeof SHAPE_DEFS)[]).filter((k) => k !== 'import');
 
 export type Shape = keyof typeof SHAPE_DEFS;
 export const SHAPES = Object.keys(SHAPE_DEFS) as Shape[];

@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, ArrowRight, Ban, Box, Check, ChevronDown, ChevronRight, Circle, CircleDot, Clock, Cone, Copy, Cylinder, Egg, Folder, Group, Hexagon, Info, Pill, Plus, Pyramid, Replace, ShieldCheck, Smile, Sunrise, Trash2, TriangleRight, Ungroup, X,
+  AlertTriangle, ArrowRight, Ban, Box, Check, ChevronDown, ChevronRight, Circle, CircleDot, Clock, Cone, Copy, Cylinder, Egg, Folder, Group, Hexagon, Info, Package, Pill, Plus, Pyramid, Replace, ShieldCheck, Smile, Sunrise, Trash2, TriangleRight, Ungroup, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DIM_KEYS, aabbHalf, surfaceArea, volume } from '../shared/geometry';
@@ -13,7 +13,7 @@ import { api } from './api';
 
 export const SHAPE_ICON: Record<Shape, typeof Box> = {
   box: Box, cylinder: Cylinder, sphere: Circle, cone: Cone, pyramid: Pyramid, wedge: TriangleRight, ellipsoid: Egg,
-  hemisphere: Sunrise, capsule: Pill, prism: Hexagon, monkey: Smile,
+  hemisphere: Sunrise, capsule: Pill, prism: Hexagon, monkey: Smile, import: Package,
 };
 const STATUS_ICON: Record<HistoryEntry['status'], typeof Box> = {
   committed: Check, pending: Clock, cancelled: Ban, replaced: Replace, rejected: AlertTriangle, info: Info,
@@ -83,7 +83,7 @@ export function ObjectTree({ state, onAdd, onExample }: { state: SceneState; onA
           <button className="icon-btn" aria-label="Add shape" title="Add shape" onClick={() => setMenu(!menu)}><Plus size={14} /></button>
           {menu && (
             <div className="menu">
-              {SHAPES.map((sh) => {
+              {SHAPES.filter((sh) => sh !== 'import').map((sh) => {
                 const Icon = SHAPE_ICON[sh];
                 return <button key={sh} onClick={() => { onAdd(sh); setMenu(false); }}><Icon size={14} /> {cap(sh)}</button>;
               })}

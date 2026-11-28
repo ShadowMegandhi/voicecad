@@ -39,7 +39,7 @@ from mathutils import Matrix, Vector
 COLLECTION = "VoiceCAD"
 PREVIEW_ID = "__preview__"
 # Shapes this add-on can build. Keep in step with `blender: true` in shared/shapes.ts.
-BLENDER_SHAPES = ("box", "cylinder", "sphere", "monkey", "cone", "pyramid", "wedge", "ellipsoid")
+BLENDER_SHAPES = ("box", "cylinder", "sphere", "monkey", "cone", "pyramid", "wedge", "ellipsoid", "import")
 SUZANNE_HEIGHT = 1.96875  # bounding-box height of bmesh's monkey, in Blender units
 CYAN = (0.13, 0.83, 0.93, 1.0)
 RED = (0.96, 0.25, 0.37, 1.0)
@@ -79,7 +79,7 @@ def extents(data):
         return {"x": 2.734375 * k, "y": d["height"], "z": 1.703125 * k}
     if shape == "cone":
         return {"x": d["diameter"], "y": d["height"], "z": d["diameter"]}
-    if shape in ("pyramid", "wedge", "ellipsoid"):
+    if shape in ("pyramid", "wedge", "ellipsoid", "import"):
         return {"x": d["width"], "y": d["height"], "z": d["depth"]}
     raise ValueError("Unsupported shape: %r" % shape)
 
@@ -88,6 +88,9 @@ def build_mesh(mesh, data):
     """Regenerate the mesh from exact parameters (1 Blender unit = 1 mm)."""
     d = data["dimensions"]
     shape = data["shape"]
+    if shape == "import":
+        build_import_mesh(mesh, data)
+        return
     bm = bmesh.new()
     if shape == "box":
         bmesh.ops.create_cube(bm, size=1.0)
@@ -128,6 +131,68 @@ def build_mesh(mesh, data):
         face.smooth = smooth
     bm.to_mesh(mesh)
     bm.free()
+    mesh.update()
+
+
+class Imports:
+    """Meshes of imported models (STL/OBJ/GLB/PLY files added on the website), by mesh id."""
+    cache = {}  # mesh id -> (positions, indices): unit box centred on the origin, VoiceCAD axes (Y up)
+    failed = set()
+
+
+def fetch_import(mesh_id, timeout=20.0):
+    """Download one imported model's mesh from the project. Network only - safe off the main thread."""
+    import array
+    import base64
+    import re
+
+    if mesh_id in Imports.cache:
+        return True
+    if not re.match(r"^[a-z0-9]{8,24}$", str(mesh_id)):
+        return False
+    try:
+        req = urllib.request.Request("%s/api/import/model/%s" % (Link.url.rstrip("/"), mesh_id))
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            wire = json.loads(res.read().decode("utf-8"))
+        positions = array.array("f")
+        positions.frombytes(base64.b64decode(wire["positions"]))
+        indices = array.array("I")
+        indices.frombytes(base64.b64decode(wire["indices"]))
+        if indices.itemsize != 4 or len(positions) % 3 or len(indices) % 3 or (indices and max(indices) >= len(positions) // 3):
+            raise ValueError("bad mesh")
+        Imports.cache[mesh_id] = (positions, indices)
+        Imports.failed.discard(mesh_id)
+        return True
+    except (urllib.error.URLError, OSError, ValueError, KeyError):
+        Imports.failed.add(mesh_id)
+        return False
+
+
+def prefetch_imports(payload):
+    """Fetch every imported model the scene uses, before the scene is applied on the main thread."""
+    for data in list(payload.get("objects", [])) + list(payload.get("previews", [])):
+        if data.get("shape") == "import" and data.get("meshId"):
+            fetch_import(data["meshId"])
+
+
+def build_import_mesh(mesh, data):
+    """An imported model, stretched from its unit box to the object's size. A plain box stands in if it is missing."""
+    d = data["dimensions"]
+    w, h, dp = d["width"], d["height"], d["depth"]
+    loaded = Imports.cache.get(data.get("meshId"))
+    mesh.clear_geometry()
+    if loaded is None:
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=1.0)
+        bmesh.ops.scale(bm, vec=(w, dp, h), verts=bm.verts)
+        bm.to_mesh(mesh)
+        bm.free()
+    else:
+        positions, indices = loaded
+        # VoiceCAD (x, y, z), Y up  ->  Blender (x, -z, y), Z up. A pure rotation, so triangle winding is kept.
+        verts = [(positions[i] * w, -positions[i + 2] * dp, positions[i + 1] * h) for i in range(0, len(positions), 3)]
+        faces = [(indices[i], indices[i + 1], indices[i + 2]) for i in range(0, len(indices), 3)]
+        mesh.from_pydata(verts, [], faces)
     mesh.update()
 
 
@@ -369,7 +434,10 @@ def add_smooth(obj, smooth):
 def sync_object(col, existing, data, preview=False):
     oid = (PREVIEW_ID + data["id"]) if preview else data["id"]
     bevel, smooth = finish_values(data)
-    signature = json.dumps([data["shape"], data["dimensions"], data.get("holes", []), bevel, smooth], sort_keys=True)
+    mesh_id = data.get("meshId") if data["shape"] == "import" else None
+    # For an imported model the signature also records whether its mesh has arrived, so it rebuilds when it does.
+    signature = json.dumps([data["shape"], data["dimensions"], data.get("holes", []), bevel, smooth,
+                            mesh_id, mesh_id in Imports.cache if mesh_id else None], sort_keys=True)
     obj = existing.get(oid)
     if obj is None:
         obj = bpy.data.objects.new(data["name"], bpy.data.meshes.new(data["name"]))
@@ -481,6 +549,7 @@ def poll_once(timeout=2.0):
         payload = json.loads(res.read().decode("utf-8"))
     if payload.get("unchanged"):
         return None
+    prefetch_imports(payload)
     Link.key = payload["key"]
     return payload
 

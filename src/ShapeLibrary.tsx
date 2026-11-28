@@ -4,7 +4,7 @@ import { AlertTriangle, CornerDownLeft, Info, Search, Sparkles, X } from 'lucide
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { DIM_KEYS } from '../shared/geometry';
-import { SHAPE_CATEGORIES, SHAPE_DEFS, SHAPES, type Shape, type ShapeCategory } from '../shared/shapes';
+import { CREATABLE_SHAPES, SHAPE_CATEGORIES, SHAPE_DEFS, type Shape, type ShapeCategory } from '../shared/shapes';
 import { makeGeometry } from '../shared/stl';
 import type { Dimensions, SceneState } from '../shared/types';
 import { api } from './api';
@@ -127,7 +127,7 @@ export function ShapeLibrary({ initial, ai, onClose }: { initial: Shape; ai: Sce
   }, [onClose]);
 
   const q = query.trim().toLowerCase();
-  const shown = SHAPES.filter((k) => {
+  const shown = CREATABLE_SHAPES.filter((k) => {
     const d = SHAPE_DEFS[k];
     return (category === 'All' || d.category === category)
       && (!q || `${k} ${d.label} ${d.description} ${d.category}`.toLowerCase().includes(q));
@@ -154,7 +154,7 @@ export function ShapeLibrary({ initial, ai, onClose }: { initial: Shape; ai: Sce
       <div className="dialog library" role="dialog" aria-modal="true" aria-labelledby="library-title">
         <header className="library-head">
           <h2 id="library-title">Shape library</h2>
-          <span className="muted">{SHAPES.length} shapes</span>
+          <span className="muted">{CREATABLE_SHAPES.length} shapes</span>
           <button className="icon-btn" type="button" aria-label="Close" onClick={onClose}><X size={15} /></button>
         </header>
 
