@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { BlenderStatus, McpStatus } from '../shared/types';
 import { apiUrl } from './api';
 import { addonLink, voiceOsLink } from './toolsLink';
+import { ToolsStatus } from './ToolsStatus';
 
 interface ConnectInfo {
   backendUrl: string;
@@ -53,6 +54,7 @@ export function ConnectPanel({ mcp, blender, onClose }: { mcp: McpStatus; blende
         {!info && !error && <p className="muted">Loading…</p>}
         {info && (
           <>
+            {hosted && <ToolsStatus />}
             <section>
               <h3><span className={`dot ${mcp.processAlive ? 'ok' : 'off'}`} /> VoiceOS {mcp.processAlive ? '— connected' : ''}</h3>
               {voiceLink && (

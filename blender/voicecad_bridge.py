@@ -562,7 +562,9 @@ def follow_once(timeout=6.0):
     root = site_root()
     if not (LINK_CODE and root):
         return None
-    with urllib.request.urlopen("%s/api/link/%s" % (root, LINK_CODE), timeout=timeout) as res:
+    # The version header tells the website "Blender is running", which it shows as a check mark.
+    req = urllib.request.Request("%s/api/link/%s" % (root, LINK_CODE), headers={"X-Blender-Version": bpy.app.version_string})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
         info = json.loads(res.read().decode("utf-8"))
     sid = info.get("sid")
     if not sid or float(info.get("age", 1e9)) > FOLLOW_FRESH_S:

@@ -80,6 +80,17 @@ if (!kv.persistent) console.warn('[voicecad] No Redis configured: scenes live in
 const LINK_RE = /^[a-z0-9]{12,32}$/;
 const LINK_TTL_S = 60 * 60 * 24 * 90;
 const linkKey = (code: string) => `voicecad:link:${code}`;
+// When VoiceOS / Blender last made contact through a tools code - so the website can show a real check mark.
+interface ToolsSeen { voiceosAt?: number; blenderAt?: number; blenderVersion?: string }
+const toolsKey = (code: string) => `voicecad:tools:${code}`;
+const toolsSeen = async (code: string): Promise<ToolsSeen> => JSON.parse((await kv.get(toolsKey(code))) ?? '{}') as ToolsSeen;
+async function seenTool(code: string, tool: 'voiceos' | 'blender', version?: string) {
+  const seen = await toolsSeen(code);
+  const last = tool === 'voiceos' ? seen.voiceosAt : seen.blenderAt;
+  if (last && Date.now() - last < 5000 && (tool === 'voiceos' || seen.blenderVersion === version)) return; // spare the database
+  const next: ToolsSeen = tool === 'voiceos' ? { ...seen, voiceosAt: Date.now() } : { ...seen, blenderAt: Date.now(), blenderVersion: version };
+  await kv.set(toolsKey(code), JSON.stringify(next), LINK_TTL_S);
+}
 const sceneKey = (sid: string) => `voicecad:scene:${sid}`;
 const noticeKey = (sid: string) => `voicecad:notices:${sid}`;
 const NOTICE_TTL_S = 60;
@@ -230,7 +241,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           await kv.set(linkKey(link), JSON.stringify({ sid: open, at: Date.now() }), LINK_TTL_S);
           return json(res, 200, { ok: true });
         }
-        return json(res, 200, rec ? { sid: rec.sid, age: Math.round((Date.now() - rec.at) / 1000) } : { sid: null });
+        // The Blender add-on identifies itself when it asks; that is how the website knows Blender really is running.
+        const blenderVersion = req.headers['x-blender-version'];
+        if (typeof blenderVersion === 'string') await seenTool(link, 'blender', blenderVersion.slice(0, 20));
+        const seen = await toolsSeen(link);
+        const ageOf = (at?: number) => (typeof at === 'number' ? Math.round((Date.now() - at) / 1000) : null);
+        return json(res, 200, {
+          ...(rec ? { sid: rec.sid, age: Math.round((Date.now() - rec.at) / 1000) } : { sid: null }),
+          // Seconds since each tool last made contact (null = never). Shown as check marks on the website.
+          tools: { voiceosAge: ageOf(seen.voiceosAt), blenderAge: ageOf(seen.blenderAt), blenderVersion: seen.blenderVersion ?? null },
+        });
       }
       if (path === 'addon') {
         res.writeHead(200, { 'Content-Type': 'text/x-python; charset=utf-8', 'Content-Disposition': 'attachment; filename="voicecad_bridge.py"', 'Cache-Control': 'no-store' });
@@ -240,6 +260,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       // VoiceOS talks to the project this browser opened last. Before any project has been opened (the link was
       // copied on the home page) it gets a private empty scene, so adding the link in VoiceOS still succeeds.
       sid = rec?.sid ?? `p${link}`.slice(0, 12);
+      await seenTool(link, 'voiceos');
     }
 
     if (!SESSION_RE.test(sid)) return json(res, 400, { ok: false, message: 'Open a scene link like /s/abc123.' });
