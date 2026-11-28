@@ -1,13 +1,37 @@
 // Express API over the scene store. All state lives in the single SceneStore instance.
 import express, { type Request } from 'express';
 import type { Command, CommandMeta, CommandResult, CommandSource } from '../shared/types';
+import { SHAPES } from '../shared/types';
+import { AI_MODEL, type Complete, aiConfigured, claudeComplete, design } from './designer';
 import { parseCommand } from './parser';
 import { SceneStore, type StoreEvent } from './store';
 
 const SOURCES: CommandSource[] = ['mcp', 'text', 'manual'];
 
-export function createApp(store = new SceneStore()) {
+export function createApp(store = new SceneStore(), opts: { complete?: Complete } = {}) {
   const app = express();
+  // The AI designer is on only when a model backend is available (an API key, or one injected by tests).
+  const complete = opts.complete ?? (aiConfigured() ? claudeComplete() : null);
+  store.setAi({ enabled: complete !== null, model: complete ? AI_MODEL : null });
+
+  /** Ask Claude to draft a multi-part design, then put it through the normal proposal pipeline. */
+  const designWithAi = async (text: string, meta: CommandMeta): Promise<CommandResult> => {
+    if (!complete) {
+      return store.reject(meta, text, 'The AI designer is off. Set ANTHROPIC_API_KEY and restart VoiceCAD, or describe the parts yourself.');
+    }
+    store.setAi({ busy: true });
+    try {
+      const result = await design(text, store.describe(), (c) => store.check(c), complete);
+      if (result.kind === 'clarify') return store.reject(meta, text, result.message);
+      const command = result.command as Extract<Command, { type: 'assembly' }>;
+      command.assumptions = [`this design was drafted by AI (${AI_MODEL}) from your request — check every size`, ...(command.assumptions ?? [])];
+      return store.execute(command, meta);
+    } catch (e) {
+      return store.reject(meta, text, `AI designer: ${e instanceof Error ? e.message : 'request failed'}`);
+    } finally {
+      store.setAi({ busy: false });
+    }
+  };
   app.use(express.json({ limit: '100kb' }));
 
   /** Build command metadata. Tool calls from the MCP server identify themselves with headers. */
@@ -58,10 +82,21 @@ export function createApp(store = new SceneStore()) {
   });
 
   // Typed-text fallback: deterministic parser → same pipeline.
-  app.post('/api/text', (req, res) => {
+  app.post('/api/text', async (req, res) => {
     const text = String((req.body as { text?: unknown } | undefined)?.text ?? '').trim().slice(0, 500);
     const meta: CommandMeta = { source: 'text', typedText: text };
     const parsed = parseCommand(text, store.getState().pending);
+    // Anything the deterministic parser cannot handle (or a "create <thing>" that is not a primitive)
+    // goes to the AI designer when it is enabled.
+    const unknownShape = parsed.kind === 'command' && parsed.command.type === 'create'
+      && !SHAPES.includes(String(parsed.command.shape).toLowerCase() as (typeof SHAPES)[number]);
+    // "make me a tall lamp ..." can also parse as an edit of an object that does not exist.
+    const noSuchObject = parsed.kind === 'command' && parsed.command.type === 'modify'
+      && /^(please )?(create|make|build|design|add|i want|i need|give me)\b/i.test(text)
+      && /^(No object named|The scene is empty)/.test(store.check(parsed.command) ?? '');
+    if (complete && text && ((parsed.kind === 'error' && parsed.unknown) || unknownShape || noSuchObject)) {
+      return send(res, await designWithAi(text, meta));
+    }
     switch (parsed.kind) {
       case 'confirm': return send(res, store.confirm(meta));
       case 'cancel': return send(res, store.cancel(meta));
@@ -70,6 +105,14 @@ export function createApp(store = new SceneStore()) {
       case 'command': return send(res, store.execute(parsed.command, meta));
       case 'error': return send(res, store.reject(meta, text, parsed.message));
     }
+  });
+
+  // Free-form design request (used by the design_object MCP tool).
+  app.post('/api/design', async (req, res) => {
+    const meta = metaOf(req);
+    const text = String((req.body as { text?: unknown } | undefined)?.text ?? '').trim().slice(0, 1000);
+    if (!text) return res.status(400).json({ ok: false, message: 'Body must be { text }.' });
+    send(res, await designWithAi(text, { ...meta, relayedText: meta.relayedText ?? text }));
   });
 
   app.post('/api/confirm', (req, res) => {

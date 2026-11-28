@@ -36,6 +36,16 @@ the table above appears in Blender as you confirm it. Then:
 | "Place Suzanne on top of the base plate." → "Confirm." | Suzanne sits centred on the plate. |
 | "Create a monkey." | Rejected: *Please specify the height.* (no guessed sizes) |
 
+## Plain-language designs
+
+| Say | What you should see |
+| --- | --- |
+| "Make me a desk, height 1 metre, width 300 centimetres, depth 250 centimetres." | Cyan ghost of a top on four legs. Panel: overall 3000 × 1000 × 2500 mm, each part listed, amber notes for the sizes chosen automatically. |
+| "Confirm." | Five parts, grouped as "desk", in VoiceCAD and Blender. |
+| "Move the desk to X 2000." → "Confirm." | The whole desk moves. |
+| (AI designer on) "Make me a chair about 90 centimetres tall." | Banner "Claude is drafting…", then a multi-part ghost with an *drafted by AI — check every size* note. |
+| "Delete the desk." | All five parts turn red; nothing is removed until "Confirm". |
+
 Extras that show the guard: "Delete the mounting boss." (turns red, nothing removed until confirmed) ·
 "Cancel." · "Redo." · "Rotate the base plate 45 degrees about Y."
 

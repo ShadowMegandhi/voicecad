@@ -2,12 +2,12 @@
 // it is NOT how VoiceOS commands arrive (those are structured MCP tool calls).
 import { NAMED_COLORS } from '../shared/colors';
 import type { Command, DimKey, PendingOperation } from '../shared/types';
-import { UNIT_PATTERN } from '../shared/units';
+import { UNIT_PATTERN, toMm } from '../shared/units';
 
 export type Parsed =
   | { kind: 'command'; command: Command }
   | { kind: 'confirm' | 'cancel' | 'undo' | 'redo' }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string; unknown?: boolean };
 
 const SMALL: Record<string, number> = {
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
@@ -58,27 +58,30 @@ const DIM = `(${Object.keys(DIM_WORDS).join('|')})`;
 
 type Lengths = Partial<Record<DimKey | 'radius', number>> & { unit?: string };
 
-/** Extract every "<n> <unit> wide" / "width of <n> <unit>" pair. Mixed units are rejected. */
+const ADJ = '(wide|tall|high|deep|long|thick|across)';
+const NOUN = '(width|height|depth|length|thickness|diameter|radius)';
+
+/**
+ * Extract every dimension from phrases like "80 millimetres wide", "20 mm in diameter",
+ * "width of 300 cm", "height 1m". If any unit is given, every value is converted to millimetres
+ * here, so one command may mix units ("height 1 m, width 300 cm").
+ */
 function extractDims(s: string): { dims: Lengths; error?: string } {
+  const found: { key: DimKey | 'radius'; n: number; unit?: string }[] = [];
+  const take = (pattern: string, order: 'num-word' | 'word-num', text: string) =>
+    text.replace(new RegExp(pattern, 'g'), (...g: string[]) => {
+      const [n, unit, word] = order === 'num-word' ? [g[1], g[2], g[3] ?? g[4]] : [g[2], g[3], g[1]];
+      found.push({ key: DIM_WORDS[word], n: Number(n), unit });
+      return ' ';
+    });
+  // 1. "80 mm wide", "20 mm in diameter"   2. "width of 300 cm", "height 1m"   3. "20 mm diameter"
+  let rest = take(`${NUM}\\s*${UNIT}?\\s*(?:${ADJ}|in\\s+${NOUN})\\b`, 'num-word', s);
+  rest = take(`\\b${NOUN}\\s*(?:of|to|is|at)?\\s*${NUM}\\s*${UNIT}?(?![a-z])`, 'word-num', rest);
+  take(`${NUM}\\s*${UNIT}?\\s*${NOUN}\\b`, 'num-word', rest);
   const dims: Lengths = {};
-  const units = new Set<string>();
-  const put = (word: string, n: string, unit?: string) => {
-    dims[DIM_WORDS[word]] = Number(n);
-    if (unit) units.add(unit);
-  };
-  let rest = s;
-  // "80 millimetres wide", "20 mm in diameter"
-  rest = rest.replace(new RegExp(`${NUM}\\s*${UNIT}?\\s*(?:in\\s+)?${DIM}\\b`, 'g'), (_m, n, u, w) => {
-    put(w, n, u);
-    return ' ';
-  });
-  // "width of 80 mm", "height to -5 millimetres", "diameter 20"
-  rest.replace(new RegExp(`\\b${DIM}\\s*(?:of|to|is|at)?\\s*${NUM}\\s*${UNIT}?`, 'g'), (_m, w, n, u) => {
-    put(w, n, u);
-    return ' ';
-  });
-  if (units.size > 1) return { dims, error: 'Please use a single unit per command.' };
-  if (units.size === 1) dims.unit = [...units][0];
+  const anyUnit = found.some((f) => f.unit);
+  for (const f of found) dims[f.key] = anyUnit ? toMm(f.n, f.unit) : f.n;
+  if (anyUnit) dims.unit = 'mm';
   return { dims };
 }
 
@@ -119,10 +122,13 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
   }
 
   // create a box named base plate 80 millimetres wide 50 millimetres deep and 10 millimetres tall
-  if ((m = /^(?:create|add|make|new)\s+(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|-?\d)|$)(.*)$/.exec(s))
+  if ((m = /^(?:please )?(?:create|add|make|build|new|i want|i need|give me)\s+(?:me )?(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|thats|which|about|around|roughly|approximately|-?\d)|$)(.*)$/.exec(s))
     && !/^(it|the)$/.test(m[1])) {
     const { dims, error } = extractDims(m[3] ?? '');
     if (error) return err(error);
+    if (m[1] === 'desk' || m[1] === 'table') {
+      return cmd({ type: 'table', kind: m[1], name: m[2] ? clean(m[2]) : undefined, ...dims });
+    }
     return cmd({ type: 'create', shape: m[1], name: m[2] ? clean(m[2]) : undefined, ...dims });
   }
 
@@ -185,8 +191,10 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     return cmd({ type: 'modify', target: name || undefined, ...dims });
   }
 
-  return err(
-    'Command not understood. Try: "create a box named base plate, 80 mm wide, 50 mm deep and 10 mm tall", '
+  return {
+    kind: 'error',
+    unknown: true,
+    message: 'Command not understood. Try: "create a box named base plate, 80 mm wide, 50 mm deep and 10 mm tall", '
     + '"change the base plate width to 100 mm", "move mounting boss to x 0 y 25 z 0", "confirm", "cancel", "undo".',
-  );
+  };
 }

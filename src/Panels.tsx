@@ -3,6 +3,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DIM_KEYS, surfaceArea, volume } from '../shared/geometry';
+import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import type { CadObject, Command, CommandSource, HistoryEntry, SceneState, Shape } from '../shared/types';
 import { fmt } from '../shared/units';
 import { api } from './api';
@@ -16,6 +17,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function ObjectTree({ state }: { state: SceneState }) {
   const { objects, selectedId, pending } = state;
+  const deletingIds = deletingIdsOf(pending, objects);
+  const creating = pending?.kind === 'create' ? ghostsOf(pending) : [];
   return (
     <section className="panel grow">
       <h2>Objects <span className="count">{objects.length}</span></h2>
@@ -23,7 +26,7 @@ export function ObjectTree({ state }: { state: SceneState }) {
         {objects.length === 0 && !pending && <p className="empty">No objects yet. Say or type a create command, or use Add.</p>}
         {objects.map((o) => {
           const Icon = SHAPE_ICON[o.shape];
-          const deleting = pending?.kind === 'reset' || (pending?.kind === 'delete' && pending.targetId === o.id);
+          const deleting = deletingIds.has(o.id);
           return (
             <button
               key={o.id}
@@ -32,20 +35,20 @@ export function ObjectTree({ state }: { state: SceneState }) {
             >
               <Icon size={14} style={{ color: o.color }} />
               <span className="name">{o.name}</span>
-              <span className="meta">{deleting ? 'delete?' : o.shape}</span>
+              <span className="meta">{deleting ? 'delete?' : o.group ? `${o.group} · ${o.shape}` : o.shape}</span>
             </button>
           );
         })}
-        {pending?.kind === 'create' && pending.after && (
-          <div className="row ghost">
-            {(() => {
-              const Icon = SHAPE_ICON[pending.after.shape];
-              return <Icon size={14} />;
-            })()}
-            <span className="name">{pending.after.name}</span>
-            <span className="meta">pending</span>
-          </div>
-        )}
+        {creating.map((g) => {
+          const Icon = SHAPE_ICON[g.shape];
+          return (
+            <div key={g.id} className="row ghost">
+              <Icon size={14} />
+              <span className="name">{g.name}</span>
+              <span className="meta">pending</span>
+            </div>
+          );
+        })}
       </div>
     </section>
   );

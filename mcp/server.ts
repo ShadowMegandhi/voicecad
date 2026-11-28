@@ -25,7 +25,7 @@ const clientName = () => server.server.getClientVersion()?.name ?? '';
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], isError });
 
-async function call(tool: string, method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+async function call(tool: string, method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = 5000): Promise<unknown> {
   let res: Response;
   try {
     res = await fetch(BASE + path, {
@@ -36,7 +36,7 @@ async function call(tool: string, method: 'GET' | 'POST', path: string, body?: u
         'x-voicecad-mcp-client': clientName(),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
     log(`${tool}: backend unreachable at ${BASE}:`, e instanceof Error ? e.message : e);
@@ -79,7 +79,7 @@ async function post(tool: string, path: string, body: unknown = {}): Promise<Too
 // ---------- schemas ----------
 
 const unit = z.enum(['mm', 'cm', 'm', 'in']).optional()
-  .describe('Unit for every length in this call: mm (default), cm, m or in (inches). Pass the unit the user said; do not convert yourself.');
+  .describe('Unit for every length in this call: mm (default), cm, m or in (inches). Pass the unit the user said. Only if the user mixes units in one request, convert all values to mm and pass mm.');
 const spoken = z.string().max(500).optional()
   .describe("The user's request as you heard it, in their words. Shown to the user for verification.");
 const target = z.string().min(1).optional()
@@ -106,7 +106,8 @@ server.registerTool('voicecad_status', {
 
 server.registerTool('create_shape', {
   description:
-    'Propose a new box, cylinder, sphere or monkey with exact dimensions. Box needs width (X), height (Y, vertical) and depth (Z). '
+    'Propose ONE primitive: a box, cylinder, sphere or monkey. Use this only when the user literally asks for that primitive. '
+    + 'For a real-world object (desk, table, chair, shelf, bracket, ...) use create_table or create_assembly instead — never substitute a plain box. Box needs width (X), height (Y, vertical) and depth (Z). '
     + 'Cylinder needs diameter or radius, plus height. Sphere needs diameter or radius. Monkey (Blender\'s Suzanne head) needs height. Only pass dimensions the user stated; '
     + 'missing ones are rejected, never guessed. The shape rests on the ground unless a position is given. Creates a pending preview that needs confirmation.',
   inputSchema: z.strictObject({
@@ -151,7 +152,7 @@ server.registerTool('select_object', {
 
 server.registerTool('move_object', {
   description:
-    'Propose moving an object. Coordinates are the object centre. By default the given axes are set to absolute positions; '
+    'Propose moving an object, or a whole design by its name. Coordinates are the object centre. By default the given axes are set to absolute positions; '
     + 'set relative=true to offset from the current position. Axes you omit are unchanged. Needs confirmation.',
   inputSchema: z.strictObject({
     target,
@@ -181,7 +182,7 @@ server.registerTool('set_color', {
 }, ({ spoken_request, ...rest }) => run('set_color', { type: 'color', ...rest }, spoken_request));
 
 server.registerTool('delete_object', {
-  description: 'Propose deleting an object. The object is only highlighted in red; it is removed after the user confirms.',
+  description: 'Propose deleting an object, or a whole design by its name (e.g. "desk"). It is only highlighted in red; it is removed after the user confirms.',
   inputSchema: z.strictObject({ target, spoken_request: spoken }),
 }, ({ spoken_request, ...rest }) => run('delete_object', { type: 'delete', ...rest }, spoken_request));
 
@@ -228,6 +229,69 @@ server.registerTool('place_on_top', {
     spoken_request: spoken,
   }),
 }, ({ spoken_request, ...rest }) => run('place_on_top', { type: 'place_on_top', ...rest }, spoken_request));
+
+server.registerTool('design_object', {
+  description:
+    'Hand a plain-language request for a real-world object to VoiceCAD\'s built-in AI designer (Claude), which drafts it as parts sized and placed in context of the current scene '
+    + '("make me a chair about 90 cm tall", "a bookshelf 2 m high with four shelves", "put a lamp on the desk"). Pass the user\'s request in full, including every size they said. '
+    + 'This is the preferred tool for anything that is not a single primitive. It can take up to a minute. If it answers that the AI designer is off, use create_table or create_assembly instead. Needs confirmation.',
+  inputSchema: z.strictObject({ request: z.string().min(3).max(1000).describe('The user\'s request in their own words, complete with all stated sizes and units.') }),
+}, async ({ request }) => {
+  try {
+    return reply((await call('design_object', 'POST', '/api/design', { text: request, relayedText: request }, 120000)) as CommandResult);
+  } catch (e) {
+    return text((e as Error).message, true);
+  }
+});
+
+server.registerTool('create_table', {
+  description:
+    'Propose a desk or table: a top on four legs, sized to the overall width (X), height (Y) and depth (Z) the user gave. '
+    + 'Use this whenever the user asks for a desk or table. Top and leg thickness are optional; if omitted the app picks sensible values and flags them for the user to verify. Needs confirmation.',
+  inputSchema: z.strictObject({
+    kind: z.enum(['desk', 'table']).optional(),
+    name: z.string().min(1).max(60).optional().describe('Name for the design, e.g. "desk".'),
+    width: len('Overall width (X).'),
+    height: len('Overall height (Y), floor to top surface.'),
+    depth: len('Overall depth (Z).'),
+    top_thickness: len('Optional thickness of the top.'),
+    leg_thickness: len('Optional thickness of the square legs.'),
+    unit,
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('create_table', { type: 'table', ...rest }, spoken_request));
+
+const part = z.strictObject({
+  name: z.string().min(1).max(60).describe('Part name, e.g. "seat", "back leg left".'),
+  shape: z.enum(['box', 'cylinder', 'sphere', 'monkey']),
+  width: len('Box width (X).'),
+  height: len('Box/cylinder/monkey height (Y).'),
+  depth: len('Box depth (Z).'),
+  diameter: len('Cylinder or sphere diameter.'),
+  x: len('Centre X of the part. Default 0.'),
+  y: len('Centre Y of the part (Y is up, floor is Y = 0). Omit to rest the part on the floor.'),
+  z: len('Centre Z of the part. Default 0.'),
+  rotation: z.strictObject({ x: z.number().optional(), y: z.number().optional(), z: z.number().optional() }).optional()
+    .describe('Optional rotation in degrees, e.g. {"z": 90} to lay a cylinder along X.'),
+  color: z.string().optional(),
+});
+
+server.registerTool('create_assembly', {
+  description:
+    'Propose a real-world object built from several primitive parts as ONE design (chair, shelf, bench, stool, bracket, simple house...). '
+    + 'Work out the parts yourself from the user\'s request and common sense: sizes and centre positions so the parts touch and the whole thing matches the overall size the user gave. '
+    + 'X = width, Y = up (floor at 0), Z = depth; positions are part centres. Put the overall sizes the user stated in "overall" (the app rejects the design if the parts do not add up to them), '
+    + 'and list in "assumptions" every size you chose that the user did not state — the user verifies them in the preview before anything is applied. '
+    + 'For a plain desk or table prefer create_table. Needs confirmation.',
+  inputSchema: z.strictObject({
+    name: z.string().min(1).max(60).describe('Name of the design, e.g. "chair".'),
+    parts: z.array(part).min(1).max(40),
+    overall: z.strictObject({ width: len('Stated overall width (X).'), height: len('Stated overall height (Y).'), depth: len('Stated overall depth (Z).') }).optional(),
+    assumptions: z.array(z.string().max(200)).max(20).optional().describe('Sizes or choices you made that the user did not state, e.g. "leg thickness 40 mm".'),
+    unit,
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('create_assembly', { type: 'assembly', ...rest }, spoken_request));
 
 server.registerTool('add_hole', {
   description:

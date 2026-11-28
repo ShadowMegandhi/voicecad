@@ -187,7 +187,7 @@ def set_color(obj, hex_color, override=None):
 
 
 def sync_object(col, existing, data, preview=False):
-    oid = PREVIEW_ID if preview else data["id"]
+    oid = (PREVIEW_ID + data["id"]) if preview else data["id"]
     signature = json.dumps([data["shape"], data["dimensions"], data.get("holes", [])], sort_keys=True)
     obj = existing.get(oid)
     if obj is None:
@@ -199,7 +199,7 @@ def sync_object(col, existing, data, preview=False):
         clear_holes(obj)
         add_holes(col, obj, data)
         obj["voicecad_sig"] = signature
-    name = "VoiceCAD preview (not applied)" if preview else data["name"]
+    name = ("PREVIEW (not applied): " + data["name"]) if preview else data["name"]
     if obj.name != name:
         obj.name = name
     obj.rotation_mode = "XYZ"
@@ -226,9 +226,9 @@ def apply_scene(payload, scene=None):
     for data in payload["objects"]:
         sync_object(col, existing, data)
         keep.add(data["id"])
-    if payload.get("preview"):
-        sync_object(col, existing, payload["preview"], preview=True)
-        keep.add(PREVIEW_ID)
+    for data in payload.get("previews", []):
+        sync_object(col, existing, data, preview=True)
+        keep.add(PREVIEW_ID + data["id"])
     for oid, obj in existing.items():
         if oid not in keep:
             clear_holes(obj)

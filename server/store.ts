@@ -1,10 +1,11 @@
 // Authoritative scene store + command engine.
 // Every mutation — voice (MCP), typed text or manual UI — goes through execute()/confirm().
 import { DEFAULT_COLOR, parseColor } from '../shared/colors';
+import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { DIM_KEYS, aabbHalf, boxesOverlap, extents, holeLength, holeProblem, volume } from '../shared/geometry';
 import type {
   Axis, BlenderStatus, CadObject, Change, Command, CommandMeta, CommandResult, DimKey, Dimensions, HistoryEntry, Hole,
-  LengthInput, McpStatus, PendingOperation, SceneState, Shape, Vec3,
+  LengthInput, McpStatus, PartInput, PendingOperation, SceneState, Shape, Vec3,
 } from '../shared/types';
 import { SHAPES } from '../shared/types';
 import { UnitError, fmt, fmtMm, toMm } from '../shared/units';
@@ -55,6 +56,7 @@ export class SceneStore {
   private mcpAliveLast = false;
   private blender = { version: null as string | null, lastSeenAt: null as number | null, appliedRevision: null as number | null };
   private blenderAliveLast = false;
+  private ai = { enabled: false, model: null as string | null, busy: false };
   private listeners = new Set<(e: StoreEvent) => void>();
 
   // ---------- subscriptions ----------
@@ -93,6 +95,7 @@ export class SceneStore {
       history: this.history,
       mcp: this.mcpStatus(),
       blender: this.blenderStatus(),
+      ai: this.ai,
     });
   }
 
@@ -107,6 +110,22 @@ export class SceneStore {
       exportedAt: new Date().toISOString(),
       objects: structuredClone(this.objects),
     };
+  }
+
+  setAi(patch: Partial<SceneStore['ai']>) {
+    this.ai = { ...this.ai, ...patch };
+    this.publish();
+  }
+
+  /** Validate a command without proposing it. Returns the rejection message, or null if it is valid. */
+  check(cmd: Command): string | null {
+    try {
+      this.build(cmd, { source: 'manual' });
+      return null;
+    } catch (e) {
+      if (e instanceof CadError || e instanceof UnitError) return e.message;
+      throw e;
+    }
   }
 
   // ---------- MCP liveness (real signals from the MCP server process) ----------
@@ -153,13 +172,13 @@ export class SceneStore {
     this.tick();
     if (appliedRevision !== null && appliedRevision !== before) this.publish();
     const p = this.pending;
-    const deleting = (id: string) => p?.kind === 'reset' || (p?.kind === 'delete' && p.targetId === id);
+    const deleting = deletingIdsOf(p, this.objects);
     return structuredClone({
       key: `${this.revision}:${p?.id ?? '-'}`,
       revision: this.revision,
       units: 'mm',
-      objects: this.objects.map((o) => ({ ...o, pendingDelete: deleting(o.id) })),
-      preview: p && p.kind !== 'delete' && p.kind !== 'reset' ? p.after : null,
+      objects: this.objects.map((o) => ({ ...o, pendingDelete: deleting.has(o.id) })),
+      previews: ghostsOf(p),
     });
   }
 
@@ -231,6 +250,12 @@ export class SceneStore {
     if (this.objects.some((o) => o.id !== exceptId && o.name.toLowerCase() === name.toLowerCase())) {
       throw new CadError(`An object named "${name}" already exists. Names must be unique.`);
     }
+  }
+
+  private uniqueGroupName(base: string): string {
+    const taken = new Set(this.objects.flatMap((o) => [o.name.toLowerCase(), o.group?.toLowerCase() ?? '']));
+    if (!taken.has(base)) return base;
+    for (let i = 2; ; i++) if (!taken.has(`${base} ${i}`)) return `${base} ${i}`;
   }
 
   private uniqueName(base: string): string {
@@ -320,6 +345,58 @@ export class SceneStore {
       `${verb} ${obj.shape} "${obj.name}": ${dimsText(obj.shape, obj.dimensions)}`, null, obj, changes);
   }
 
+  /** Members of a multi-part design, when `ref` is exactly a design name (and not an object name). */
+  private groupMembers(ref: string | undefined | null): CadObject[] | null {
+    const raw = (ref ?? '').trim().replace(/^the\s+/i, '').toLowerCase();
+    if (!raw || this.objects.some((o) => o.name.toLowerCase() === raw)) return null;
+    const members = this.objects.filter((o) => o.group?.toLowerCase() === raw);
+    return members.length ? members : null;
+  }
+
+  private bounds(objs: CadObject[]) {
+    const min = { x: Infinity, y: Infinity, z: Infinity };
+    const max = { x: -Infinity, y: -Infinity, z: -Infinity };
+    for (const o of objs) {
+      const h = aabbHalf(o);
+      for (const k of ['x', 'y', 'z'] as const) {
+        min[k] = Math.min(min[k], o.position[k] - h[k]);
+        max[k] = Math.max(max[k], o.position[k] + h[k]);
+      }
+    }
+    return { min, max, size: { x: max.x - min.x, y: max.y - min.y, z: max.z - min.z } };
+  }
+
+  /** One proposal that creates several parts as a named design. */
+  private assemblyOp(meta: CommandMeta, kindWord: string, group: string, parts: Omit<CadObject, 'id' | 'group'>[], assumptions: string[]): PendingOperation {
+    if (this.objects.some((o) => o.group?.toLowerCase() === group.toLowerCase())) {
+      throw new CadError(`A design named "${group}" already exists. Names must be unique.`);
+    }
+    this.assertNameFree(group);
+    const seen = new Set<string>();
+    const objs: CadObject[] = parts.map((p, i) => {
+      const name = p.name.toLowerCase().startsWith(group.toLowerCase()) ? p.name : `${group} ${p.name}`;
+      if (seen.has(name.toLowerCase())) throw new CadError(`Two parts are both named "${p.name}". Part names must be unique.`);
+      seen.add(name.toLowerCase());
+      this.assertNameFree(name);
+      return { ...p, name, id: `obj_${this.nextObject + i}`, group };
+    });
+    const b = this.bounds(objs);
+    const overall = `${fmt(b.size.x)} × ${fmt(b.size.y)} × ${fmt(b.size.z)} mm`;
+    const op = this.makeOp('create', meta, `Create ${kindWord} (${objs.length} parts)`,
+      `Create ${kindWord} "${group}": ${overall} overall (W × H × D), ${objs.length} parts`, null, null, [
+        { label: 'Overall W × H × D', from: null, to: overall },
+        ...objs.map((o) => ({
+          label: o.name,
+          from: null,
+          to: `${o.shape}: ${DIM_KEYS[o.shape].map((k) => `${k[0].toUpperCase()} ${fmt(o.dimensions[k]!)}`).join(' × ')} mm · centre ${posText(o.position)}`,
+        })),
+      ]);
+    op.items = objs.map((o) => ({ before: null, after: o }));
+    op.targetName = group;
+    op.warnings = assumptions.map((a) => `Not stated by you — chosen automatically: ${a}`);
+    return op;
+  }
+
   private build(cmd: Command, meta: CommandMeta): PendingOperation {
     switch (cmd.type) {
       case 'create': {
@@ -344,6 +421,85 @@ export class SceneStore {
           id: `obj_${this.nextObject}`, name, shape, dimensions, position, rotation: { x: 0, y: 0, z: 0 }, color, holes: [],
         };
         return this.newObjectOp(meta, obj, 'Create');
+      }
+
+      case 'table': {
+        const kindWord = String(cmd.kind ?? 'table').toLowerCase() === 'desk' ? 'desk' : 'table';
+        const { width, height, depth } = this.resolveDims('box', cmd) as Required<Pick<Dimensions, 'width' | 'height' | 'depth'>>;
+        const assumptions: string[] = [];
+        const optional = (v: number | undefined, label: string, fallback: number, note: string) => {
+          if (v === undefined || v === null) {
+            assumptions.push(`${note} ${fmtMm(fallback)}`);
+            return fallback;
+          }
+          const mm = toMm(this.finite(v, label), cmd.unit);
+          if (mm <= 0) throw new CadError(`${label} must be greater than 0 mm.`);
+          return mm;
+        };
+        const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(hi, Math.max(lo, v)));
+        const top = optional(cmd.top_thickness, 'Top thickness', clamp(height * 0.04, 2, 60), 'top thickness');
+        const leg = optional(cmd.leg_thickness, 'Leg thickness', clamp(Math.min(width, depth) * 0.05, 2, 100), 'square leg thickness');
+        const inset = leg / 2;
+        if (top >= height) throw new CadError('Top thickness must be less than the overall height.');
+        if (2 * (leg + inset) >= Math.min(width, depth)) throw new CadError('The legs do not fit under the top. Reduce the leg thickness.');
+        assumptions.push(`legs set in ${fmtMm(inset)} from the edges`);
+        const base = { rotation: { x: 0, y: 0, z: 0 }, color: DEFAULT_COLOR, holes: [] };
+        const legH = height - top;
+        const [lx, lz] = [width / 2 - inset - leg / 2, depth / 2 - inset - leg / 2];
+        const group = cmd.name?.trim() || this.uniqueGroupName(kindWord);
+        return this.assemblyOp(meta, kindWord, group, [
+          { ...base, name: 'top', shape: 'box', dimensions: { width, height: top, depth }, position: { x: 0, y: height - top / 2, z: 0 } },
+          ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sz], i) => ({
+            ...base, name: `leg ${i + 1}`, shape: 'box' as const, dimensions: { width: leg, height: legH, depth: leg },
+            position: { x: sx * lx, y: legH / 2, z: sz * lz },
+          })),
+        ], assumptions);
+      }
+
+      case 'assembly': {
+        const group = String(cmd.name ?? '').trim();
+        if (!group) throw new CadError('Please give the design a name.');
+        if (!Array.isArray(cmd.parts) || cmd.parts.length === 0) throw new CadError('A design needs at least one part.');
+        if (cmd.parts.length > 40) throw new CadError('A design can have at most 40 parts.');
+        const parts = cmd.parts.map((p: PartInput, i) => {
+          const label = p.name?.trim() || `part ${i + 1}`;
+          try {
+            const shape = String(p.shape ?? '').trim().toLowerCase() as Shape;
+            if (!SHAPES.includes(shape)) throw new CadError(`Unsupported shape "${p.shape}". Supported shapes: box, cylinder, sphere, monkey.`);
+            const dimensions = this.resolveDims(shape, { ...p, unit: cmd.unit });
+            const color = p.color === undefined ? DEFAULT_COLOR : parseColor(p.color);
+            if (!color) throw new CadError(`Unsupported colour "${p.color}".`);
+            const coord = (v: number | undefined, name: string, fallback: number) =>
+              v === undefined || v === null ? fallback : toMm(this.finite(v, name), cmd.unit);
+            const rotation = {
+              x: p.rotation?.x === undefined ? 0 : this.finite(p.rotation.x, 'Rotation X'),
+              y: p.rotation?.y === undefined ? 0 : this.finite(p.rotation.y, 'Rotation Y'),
+              z: p.rotation?.z === undefined ? 0 : this.finite(p.rotation.z, 'Rotation Z'),
+            };
+            const position = { x: coord(p.x, 'X', 0), y: 0, z: coord(p.z, 'Z', 0) };
+            position.y = coord(p.y, 'Y', aabbHalf({ shape, dimensions, rotation }).y);
+            return { name: label, shape, dimensions, position, rotation, color, holes: [] };
+          } catch (e) {
+            if (e instanceof CadError || e instanceof UnitError) throw new CadError(`Part "${label}": ${e.message}`);
+            throw e;
+          }
+        });
+        const op = this.assemblyOp(meta, 'design', group, parts,
+          (cmd.assumptions ?? []).filter((a) => typeof a === 'string' && a.trim()).map((a) => a.trim().slice(0, 200)));
+        // If the user stated overall sizes, the parts must actually add up to them.
+        const b = this.bounds(op.items!.map((i) => i.after!));
+        for (const [key, axis] of [['width', 'x'], ['height', 'y'], ['depth', 'z']] as const) {
+          const stated = cmd.overall?.[key];
+          if (stated === undefined || stated === null) continue;
+          const mm = toMm(this.finite(stated, `Overall ${key}`), cmd.unit);
+          if (Math.abs(b.size[axis] - mm) > Math.max(0.5, mm * 0.005)) {
+            throw new CadError(`The parts span ${fmtMm(b.size[axis])} in ${key}, but the requested overall ${key} is ${fmtMm(mm)}. Fix the part sizes or positions.`);
+          }
+        }
+        if (cmd.overall && Math.abs(b.min.y) > 0.5) {
+          throw new CadError(`The design should rest on the ground, but its lowest point is at Y = ${fmtMm(b.min.y)}.`);
+        }
+        return op;
       }
 
       case 'modify': {
@@ -373,6 +529,29 @@ export class SceneStore {
 
       case 'move':
       case 'place_on_top': {
+        const members = cmd.type === 'move' ? this.groupMembers(cmd.target) : null;
+        if (members && cmd.type === 'move') {
+          // Move a whole design: absolute coordinates refer to the centre of its bounding box.
+          if (cmd.x === undefined && cmd.y === undefined && cmd.z === undefined) throw new CadError('Please specify at least one of X, Y or Z.');
+          const b = this.bounds(members);
+          const delta = { x: 0, y: 0, z: 0 };
+          for (const k of ['x', 'y', 'z'] as const) {
+            if (cmd[k] === undefined) continue;
+            const mm = toMm(this.finite(cmd[k], k.toUpperCase()), cmd.unit);
+            delta[k] = cmd.relative ? mm : mm - (b.min[k] + b.max[k]) / 2;
+          }
+          if (!delta.x && !delta.y && !delta.z) throw new CadError(`"${members[0].group}" is already at that position.`);
+          const op = this.makeOp('move', meta, `Move design (${members.length} parts)`,
+            `Move "${members[0].group}" by X ${fmt(delta.x)}, Y ${fmt(delta.y)}, Z ${fmt(delta.z)} mm`, null, null,
+            (['x', 'y', 'z'] as const).filter((k) => delta[k]).map((k) => ({
+              label: `Centre ${k.toUpperCase()}`, from: fmtMm((b.min[k] + b.max[k]) / 2), to: fmtMm((b.min[k] + b.max[k]) / 2 + delta[k]),
+            })));
+          op.items = members.map((o) => ({
+            before: o, after: { ...o, position: { x: o.position.x + delta.x, y: o.position.y + delta.y, z: o.position.z + delta.z } },
+          }));
+          op.targetName = members[0].group!;
+          return op;
+        }
         const before = this.resolve(cmd.target);
         let position: Vec3;
         let action = 'Move';
@@ -477,6 +656,14 @@ export class SceneStore {
       }
 
       case 'delete': {
+        const members = this.groupMembers(cmd.target);
+        if (members) {
+          const op = this.makeOp('delete', meta, `Delete design (${members.length} parts)`, `Delete "${members[0].group}" (${members.length} parts)`,
+            null, null, [{ label: 'Parts', from: members.map((o) => o.name).join(', '), to: null }]);
+          op.items = members.map((o) => ({ before: o, after: null }));
+          op.targetName = members[0].group!;
+          return op;
+        }
         const before = this.resolve(cmd.target);
         return this.makeOp('delete', meta, 'Delete object', `Delete "${before.name}"`, before, null,
           [{ label: 'Object', from: `${before.shape} — ${dimsText(before.shape, before.dimensions)}`, to: null }]);
@@ -505,6 +692,13 @@ export class SceneStore {
     if (op.kind === 'reset') {
       this.objects = [];
       this.selectedId = null;
+    } else if (op.items) {
+      for (const { before, after } of op.items) {
+        if (!after) this.objects = this.objects.filter((o) => o.id !== before!.id);
+        else if (!before) this.objects = [...this.objects, structuredClone(after)];
+        else this.objects = this.objects.map((o) => (o.id === before.id ? structuredClone(after) : o));
+      }
+      if (!this.objects.some((o) => o.id === this.selectedId)) this.selectedId = null;
     } else if (op.kind === 'delete') {
       this.objects = this.objects.filter((o) => o.id !== op.targetId);
       if (this.selectedId === op.targetId) this.selectedId = null;
@@ -559,8 +753,10 @@ export class SceneStore {
 
       const op = this.build(cmd, meta);
       if (cmd.type === 'create' || cmd.type === 'duplicate') this.nextObject++;
+      if (cmd.type === 'table' || cmd.type === 'assembly') this.nextObject += op.items!.length;
 
-      const immediate = !this.precisionMode && op.kind !== 'delete' && op.kind !== 'reset';
+      // Designs made of parts include sizes the user did not state, so they always need confirmation.
+      const immediate = !this.precisionMode && op.kind !== 'delete' && op.kind !== 'reset' && !(op.kind === 'create' && op.items);
       if (this.pending) this.setHistoryStatus(this.pendingHistoryId, 'replaced', `Replaced by ${op.id}`);
       const replaced = this.pending !== null;
       const historyText = meta.typedText ?? meta.relayedText ?? op.interpreted;
@@ -666,7 +862,7 @@ export class SceneStore {
   describe(): string {
     if (this.objects.length === 0) return 'The scene is empty.';
     return this.objects
-      .map((o) => `• ${o.name} [${o.id}] — ${o.shape}, ${dimsText(o.shape, o.dimensions)}; centre ${posText(o.position)}; `
+      .map((o) => `• ${o.name} [${o.id}]${o.group ? ` (part of "${o.group}")` : ''} — ${o.shape}, ${dimsText(o.shape, o.dimensions)}; centre ${posText(o.position)}; `
         + `rotation X ${fmt(o.rotation.x)}° Y ${fmt(o.rotation.y)}° Z ${fmt(o.rotation.z)}°; colour ${o.color}`
         + (o.holes.length ? `; ${o.holes.length} through-hole(s): ${o.holes.map((h) => `⌀${fmt(h.diameter)} mm along ${h.axis.toUpperCase()}`).join(', ')}` : '')
         + (o.id === this.selectedId ? ' (selected)' : ''))

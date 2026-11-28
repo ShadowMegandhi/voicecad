@@ -36,6 +36,8 @@ export interface CadObject {
   color: string;
   /** Through-holes, all along the same local axis. */
   holes: Hole[];
+  /** Name of the multi-part design this object belongs to (e.g. "desk"), if any. */
+  group?: string;
 }
 
 export type OperationKind = 'create' | 'modify' | 'move' | 'rotate' | 'delete' | 'reset';
@@ -66,6 +68,8 @@ export interface PendingOperation {
   targetName: string;
   before: CadObject | null;
   after: CadObject | null;
+  /** Multi-object operations (a design made of parts, or a whole group moved/deleted). */
+  items?: { before: CadObject | null; after: CadObject | null }[];
   changes: Change[];
   warnings: string[];
   createdAt: number;
@@ -112,6 +116,8 @@ export interface SceneState {
   history: HistoryEntry[];
   mcp: McpStatus;
   blender: BlenderStatus;
+  /** Optional Claude-powered designer. `enabled` is true only when an API key is configured. */
+  ai: { enabled: boolean; model: string | null; busy: boolean };
 }
 
 /** Structured commands — the single validated pipeline for voice, text and manual input. */
@@ -124,12 +130,25 @@ export interface LengthInput {
   unit?: string;
 }
 
+/** One part of a multi-part design. Position is the part's centre; y omitted = rests on the ground. */
+export type PartInput = LengthInput & {
+  name: string;
+  shape: string;
+  x?: number;
+  y?: number;
+  z?: number;
+  rotation?: Partial<Vec3>;
+  color?: string;
+};
+
 export type Command =
   | ({ type: 'create'; shape: string; name?: string; position?: Partial<Vec3>; color?: string } & LengthInput)
   | ({ type: 'modify'; target?: string } & LengthInput)
   | { type: 'move'; target?: string; x?: number; y?: number; z?: number; relative?: boolean; unit?: string }
   | { type: 'rotate'; target?: string; axis: string; angle: number; relative?: boolean }
   | { type: 'place_on_top'; target?: string; base: string }
+  | ({ type: 'table'; kind?: string; name?: string; top_thickness?: number; leg_thickness?: number } & LengthInput)
+  | { type: 'assembly'; name: string; unit?: string; parts: PartInput[]; overall?: { width?: number; height?: number; depth?: number }; assumptions?: string[] }
   | { type: 'hole'; target?: string; diameter?: number; radius?: number; unit?: string; axis?: string; x?: number; y?: number; z?: number }
   | { type: 'remove_holes'; target?: string }
   | { type: 'duplicate'; target?: string; name?: string }
