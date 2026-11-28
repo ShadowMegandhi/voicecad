@@ -156,6 +156,7 @@ function Assembly({ open, still, hud }: { open: boolean; still: boolean; hud: Hu
   const outer = useRef<(THREE.Group | null)[]>([]);
   const inner = useRef<(THREE.Group | null)[]>([]);
   const rail = useRef<THREE.Group>(null);
+  const root = useRef<THREE.Group>(null);
   const t = useRef(open ? 1 : 0);
   const anchor = useMemo(() => new THREE.Vector3(), []);
   const sx = useRef<number[]>([]);
@@ -165,6 +166,8 @@ function Assembly({ open, still, hud }: { open: boolean; still: boolean; hud: Hu
   // Label widths change when the web fonts arrive, so place the callouts again.
   useEffect(() => { void document.fonts?.ready.then(() => invalidate()); }, [invalidate]);
   useFrame(({ camera, size }, dt) => {
+    // The camera's field of view is vertical, so a frame narrower than the design aspect shrinks the assembly to fit.
+    if (root.current) root.current.scale.setScalar(Math.min(1, size.width / size.height / 1.16));
     const target = open ? 1 : 0;
     if (still) t.current = target; // reduced motion: jump to the end state
     else if (t.current !== target) {
@@ -220,7 +223,7 @@ function Assembly({ open, still, hud }: { open: boolean; still: boolean; hud: Hu
   )), []);
   // The assembly axis runs across the view (slightly receding), so the exploded parts read left to right.
   return (
-    <group rotation={[0.06, -0.14, 0]} position={[0, -0.32, 0]}>
+    <group ref={root} rotation={[0.06, -0.14, 0]} position={[0, -0.32, 0]}>
       {nodes}
       <Line points={[[-3.9, 0, 0], [3.9, 0, 0]]} color={CYAN} lineWidth={1} dashed dashSize={0.14} gapSize={0.09} transparent opacity={0.4} toneMapped={false} />
       <group ref={rail}>
@@ -267,7 +270,8 @@ export function HomeModel() {
           <Assembly open={open} still={still} hud={hud} />
           <OrbitControls
             target={[0, TARGET_Y, 0]} enableZoom={false} enablePan={false} enableDamping dampingFactor={0.12}
-            minPolarAngle={Math.PI * 0.22} maxPolarAngle={Math.PI * 0.5}
+            minPolarAngle={Math.PI * 0.36} maxPolarAngle={Math.PI * 0.5}
+            minAzimuthAngle={-0.45} maxAzimuthAngle={1.95}
           />
         </Canvas>
         <div className="hud-tags" aria-hidden="true">
@@ -281,7 +285,7 @@ export function HomeModel() {
             </Fragment>
           ))}
         </div>
-        <div className="hm-hud hud-tl"><b>VC-01</b> // Demo assembly<br />{PARTS.length} parts · units mm · grid {mm(0.5)} mm</div>
+        <div className="hm-hud hud-tl"><b>VC-01</b> // Demo assembly<span className="hud-more"><br />{PARTS.length} parts · units mm · grid {mm(0.5)} mm</span></div>
         <div className="hm-hud hud-tr"><i className="hud-dot" />State <b>{open ? 'Exploded' : 'Assembled'}</b><br />Drag to rotate</div>
         <div className="hm-hud hud-bl"><span ref={view}>AZ  EL</span></div>
         <div className="hm-hud hud-br">Span <b><span ref={span}>000.0</span> mm</b></div>
