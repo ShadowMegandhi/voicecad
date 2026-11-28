@@ -25,6 +25,23 @@ npm run dev
 Open <http://localhost:8787>. One process serves the API, the live event stream and the UI
 (localhost only). The app is fully usable without VoiceOS via the text bar and manual controls.
 
+## Website (hosted on Vercel)
+
+**<https://voicecad.vercel.app>** runs the same app online. Opening it creates a new scene at `/s/<id>`;
+share that link to work in the same scene together. Every push to `main` redeploys the site
+(`.github/workflows/deploy.yml`), so after pulling or pushing just reload the page.
+
+- How it works: `scripts/build-vercel.mjs` builds the web app plus one serverless function
+  (`server/hosted.ts`). Each request loads that scene from Upstash Redis, runs the normal API on it and
+  saves it back. Without Redis it falls back to memory, and scenes can reset between requests.
+- **VoiceOS → website scene:** add the scene link to the launch command:
+  `node C:/voicecad/mcp/voicecad.mjs https://voicecad.vercel.app/s/<id>`
+- **Blender → website scene:** in the add-on's VoiceCAD tab, set the backend URL to the scene link
+  (`https://voicecad.vercel.app/s/<id>`) and click **Connect**.
+- Server settings live in Vercel (Project → Settings → Environment Variables): `OPENROUTER_API_KEY` for the
+  AI designer, and the `KV_REST_API_*` variables that the Upstash Redis integration adds.
+- Build it locally with `node scripts/build-vercel.mjs` (writes `.vercel/output`).
+
 ## Connect VoiceOS
 
 VoiceOS runs custom integrations as local **stdio MCP servers**
