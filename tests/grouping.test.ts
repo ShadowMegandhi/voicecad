@@ -172,3 +172,19 @@ describe('group and ungroup', () => {
     expect(named(s, 'fan').group).toBe('computer');
   });
 });
+
+describe('grouping by typed command', () => {
+  it('parses the common phrasings', async () => {
+    const { parseCommand } = await import('../server/parser');
+    const c = (t: string) => { const p = parseCommand(t, null); return p.kind === 'command' ? p.command : p; };
+    expect(c('group these as computer')).toEqual({ type: 'group', name: 'computer' });
+    expect(c('Can you group the selected objects?')).toEqual({ type: 'group', name: undefined });
+    expect(c('group the case and the fan as computer')).toEqual({ type: 'group', name: 'computer', targets: ['case', 'fan'] });
+    expect(c('add the fan to the computer group')).toEqual({ type: 'group', name: 'computer', targets: ['fan'] });
+    expect(c('ungroup the desk')).toEqual({ type: 'ungroup', target: 'desk' });
+    expect(c('ungroup')).toEqual({ type: 'ungroup', target: undefined });
+    expect(c('remove the board from the group')).toEqual({ type: 'ungroup', target: 'board' });
+    expect(c('select all parts of the computer')).toEqual({ type: 'select', target: 'computer' });
+    expect(c('delete the fan')).toMatchObject({ type: 'delete', target: 'fan' }); // unchanged
+  });
+});

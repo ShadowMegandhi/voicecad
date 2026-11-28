@@ -1,7 +1,7 @@
 # VoiceCAD — engineering handoff
 
 Read this, then `BUILD_STATUS.md` and `REMAINING_TASKS.md`. A paste-in prompt for a new session is in
-`RESUME_PROMPT.md`. Last updated 2026-11-28 ~2:00 pm EST. Hackathon feature freeze 3:15 pm, deadline 4:00 pm.
+`RESUME_PROMPT.md`. Last updated 2026-11-28 ~2:15 pm EST. Hackathon feature freeze 3:15 pm, deadline 4:00 pm.
 
 ## A. What this is
 
@@ -105,15 +105,25 @@ Key data facts:
 | AI time budget, hosted limit 300 s | `server/designer.ts`, `scripts/build-vercel.mjs` | tests; hosted laptop request returned 11 parts in 58 s |
 | Draw lines | `case 'path'`, `src/Draw.tsx`, `DrawLayer` | `tests/path.test.ts`, browser click flow |
 
-## G. In progress — grouping (branch `feat/grouping`)
+## G. Grouping (branch `feat/grouping`, pull request open)
 
-See `REMAINING_TASKS.md` task G1–G6 for the exact state of each piece; that file is updated at every step.
-Design summary:
-- `SceneState.selectedIds: string[]` alongside the existing `selectedId` (primary = last selected).
-- `select` gains `add` (toggle) and accepts a group name (selects all members).
-- New commands `group { name, targets? }` and `ungroup { target }`; they change no geometry, so they apply
-  immediately and are undoable. Rename, rotate and duplicate accept a group name.
-- `src/Panels.tsx` object list becomes a tree; shift/cmd-click multi-selects in list and viewport.
+Built: multi-selection, group, ungroup, and move / resize / rotate / duplicate / rename / delete for a whole
+group; object list as a tree; group inspector; typed commands; MCP tools `group_objects` and `ungroup`.
+
+How it works:
+- `SceneState.selectedIds` sits beside `selectedId` (the most recent). `SceneStore.selection()` prunes it and
+  collapses it to `[selectedId]` whenever other code sets only `selectedId`.
+- `select { target, add }`: `add` toggles; a design name selects all members.
+- `group { name?, targets? }` and `ungroup { target? }` are handled in `execute()` next to rename: no geometry
+  changes, so they apply immediately with an undo snapshot. Renaming a group goes through the same block.
+- Group rotate (`case 'rotate'`) turns members rigidly about the bounding-box centre using three.js
+  quaternions and converts back to XYZ Euler degrees. Group duplicate (`case 'duplicate'`) copies members
+  with new ids; `execute()` advances `nextObject` by the member count.
+- UI: `ObjectTree` and `SelectionSpecs` in `src/Panels.tsx`; modifier-click in `Solid` (`src/Viewport.tsx`);
+  Ctrl/Cmd+G and Ctrl/Cmd+Shift+G in `src/App.tsx`.
+
+Limits: one flat level (no groups inside groups); no lock or hide; Blender receives the parts but not the
+grouping; a part's colour or holes are edited on the part, not the group.
 
 ## H. Known bugs and limits
 
@@ -153,5 +163,9 @@ If the AI designer errors, desks, tables, shapes and drawing all work without it
 
 ## L. Resume by doing this first
 
-Open `REMAINING_TASKS.md`, find the first task under "Grouping" whose status is not "Done and verified",
-and continue from its "Next change" line. Run `npm run check` before and after.
+1. Hand-verify the grouping items marked "Not yet tried by hand" under G4 and G5 in `REMAINING_TASKS.md`
+   (`npm run dev`, build a desk and two shapes, then try modifier-click in the 3D view, the header Group
+   button, Ctrl/Cmd+G, and the group inspector's rename / Duplicate / Delete). Fix what fails in
+   `src/Panels.tsx` / `src/Viewport.tsx` / `src/App.tsx`.
+2. Then take the first row of "Not started — designed, not built" in `REMAINING_TASKS.md` (nested groups).
+Run `npm run check` before and after each.

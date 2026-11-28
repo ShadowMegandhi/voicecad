@@ -96,7 +96,8 @@ function Solid({ o, selected, deleting, inert }: { o: CadObject; selected: boole
         // While drawing, clicks pass through to the ground so a point can be placed anywhere.
         onClick={inert ? undefined : (e) => {
           e.stopPropagation();
-          void api.select(o.id);
+          const n = e.nativeEvent;
+          void api.select(o.id, n.shiftKey || n.metaKey || n.ctrlKey); // modifier-click adds to the selection
         }}
       >
         <meshStandardMaterial
@@ -278,7 +279,9 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
   draw?: { points: [number, number][]; closed: boolean } | null; onDrawPoint?: (x: number, z: number) => void;
 }) {
   const { objects, pending, selectedId } = state;
-  const selected = objects.find((o) => o.id === selectedId);
+  const selectedIds = new Set(state.selectedIds ?? (selectedId ? [selectedId] : []));
+  // Dimension lines only make sense for a single selected object.
+  const selected = selectedIds.size === 1 ? objects.find((o) => o.id === selectedId) : undefined;
   const ghosts = ghostsOf(pending);
   const ghost = pending?.items ? null : ghosts[0] ?? null; // single-object proposals get dimension lines
   const deleting = deletingIdsOf(pending, objects);
@@ -325,7 +328,7 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
           inert={!!draw}
           key={o.id}
           o={o}
-          selected={o.id === selectedId}
+          selected={selectedIds.has(o.id)}
           deleting={deleting.has(o.id)}
         />
       ))}

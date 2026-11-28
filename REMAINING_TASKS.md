@@ -28,16 +28,21 @@ and resize already exist in `server/store.ts` (`groupMembers()` finds members by
 - Duplicate: `duplicate` with a group target copies all members with new ids, a new unique group name, shifted along +X by the group's width + 10 mm. One proposal with `items`; advance `nextObject` by the member count on commit (see the `table`/`assembly`/`path` line in `execute`).
 - Acceptance: relative positions inside the group are preserved by rotate; copies have distinct ids and names; a second operation right after confirm works.
 
-### G4 — Outliner tree and multi-select UI — Not started
+### G4 — Outliner tree and multi-select UI — Done; partly verified
+- Verified in the browser: tree with part counts, shift-click in the list, Ungroup button on a group row.
+- **Not yet tried by hand:** modifier-click in the 3D view, the header Group button with its name field, Ctrl/Cmd+G and Ctrl/Cmd+Shift+G, collapse/expand.
 - Files: `src/Panels.tsx` (`ObjectTree`), `src/Viewport.tsx` (`Solid` click, outline for every selected id), `src/App.tsx` (shortcuts), `src/styles.css`.
 - Tree: one collapsible row per group (chevron, folder icon, name, part count, Ungroup button), members indented; ungrouped objects at the top level. Click a group row → select the group; click a part → select it; shift/cmd/ctrl-click → add or remove.
 - Header "Group" button enabled with ≥ 2 selected: inline name field → `group`. Cmd/Ctrl+G groups, Cmd/Ctrl+Shift+G ungroups the selected group.
 - Acceptance: no control is shown that does nothing; selection survives confirm, cancel, undo and redo without getting stuck.
 
-### G5 — Inspector for a group or multi-selection — Not started
+### G5 — Inspector for a group or multi-selection — Done; partly verified
+- Verified in the browser: loose multi-selection panel and its Group form (created "computer").
+- **Not yet tried by hand:** the whole-group panel (rename field, Ungroup / Duplicate / Delete buttons).
 - `src/Panels.tsx` (`Inspector`): when more than one object is selected show name (editable when they form exactly one whole group), part count, overall W × H × D, and Ungroup / Duplicate / Delete. One selected part keeps the existing `ObjectSpecs`.
 
-### G6 — Typed and voice — Not started
+### G6 — Typed and voice — Done; typed verified by tests, voice not run
+- `tests/grouping.test.ts` covers the typed phrasings. MCP tools `group_objects` and `ungroup` are registered in `mcp/tools.ts` but have not been called by a real client.
 - `server/parser.ts`: "group these [as|named] X", "group the selected objects", "ungroup X", "remove X from the group", and group names as targets for rotate / duplicate / rename / select.
 - `mcp/tools.ts`: `group_objects { name?, targets? }`, `ungroup { target }`; update descriptions of rotate / duplicate / rename / select to say a design name is accepted.
 - Tests: `tests/grouping.test.ts` covering the 25-step acceptance list in the brief that applies to flat groups.

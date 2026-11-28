@@ -1,12 +1,12 @@
 # Build status
 
-Updated 2026-11-28 ~2:00 pm EST.
+Updated 2026-11-28 ~2:15 pm EST.
 
 - **Branch:** `feat/grouping` (from `main` at `d4be944`)
-- **Last checkpoint:** store side of grouping done and tested (G1–G3); UI (G4, G5) and typed/voice (G6) not started
-- **`npm run check`:** passes (typecheck, 168 tests, build)
+- **Last checkpoint:** grouping complete in store, UI, typed and MCP (G1–G6); pull request open against `main`, not merged
+- **`npm run check`:** passes (typecheck, 169 tests, build)
 - **Hosted site:** serving `main`
-- **Current focus:** grouping and ungrouping (see `REMAINING_TASKS.md`, tasks G1–G6)
+- **Current focus:** hand-verification of the grouping UI items listed under G4/G5 in `REMAINING_TASKS.md`
 - **Blockers:** none
 - **Unverified:** real VoiceOS speech, Blender window, new Blender shape builders
 

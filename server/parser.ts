@@ -218,6 +218,25 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     return cmd({ type: 'rotate', target: clean(m[1]), angle: Number(m[2]), axis: m[3] });
   }
 
+  // Grouping: "group these as computer", "group case and fan as computer", "ungroup the desk",
+  // "remove the board from the group", "add the fan to the computer group", "select all parts of the computer".
+  const SELECTION = /^(?:these|them|this|it|the selection|(?:the |all )?selected(?: objects| parts| ones)?|everything selected)$/;
+  if ((m = /^group\s+(.+?)(?:\s+together)?(?:\s+(?:as|named|called|into)\s+(?:a group (?:named|called)\s+)?(.+))?$/.exec(s))) {
+    const name = m[2] ? clean(m[2]) : undefined;
+    if (SELECTION.test(m[1])) return cmd({ type: 'group', name });
+    return cmd({ type: 'group', name, targets: m[1].split(/\s+and\s+/).map(clean).filter(Boolean) });
+  }
+  if ((m = /^ungroup(?:\s+(.+))?$/.exec(s))) {
+    return cmd({ type: 'ungroup', target: !m[1] || SELECTION.test(m[1]) ? undefined : clean(m[1]).replace(/\s+group$/, '') });
+  }
+  if ((m = /^(?:remove|take)\s+(.+?)\s+(?:from|out of)\s+(?:the\s+|its\s+)?(?:.+\s+)?group$/.exec(s))) {
+    return cmd({ type: 'ungroup', target: clean(m[1]) });
+  }
+  if ((m = /^add\s+(.+?)\s+to\s+(?:the\s+)?(.+?)\s+group$/.exec(s))) {
+    return cmd({ type: 'group', name: clean(m[2]), targets: SELECTION.test(m[1]) ? undefined : m[1].split(/\s+and\s+/).map(clean).filter(Boolean) });
+  }
+  if ((m = /^select\s+(?:all\s+)?(?:the\s+)?parts\s+of\s+(.+)$/.exec(s))) return cmd({ type: 'select', target: clean(m[1]) });
+
   // Resize a whole object or design, keeping proportions:
   //   "make the desk a little bigger" · "make the desk 20% smaller" · "scale the desk by 1.5" · "resize the desk to 1400 mm wide"
   if ((m = /^(?:make|scale|resize|grow|shrink|enlarge)\s+(.+?)\s+(?:(?:by\s+)?(\d+(?:\.\d+)?)\s*(?:%|percent)\s+)?(a little |a little bit |a bit |slightly |a lot |much |way )?(bigger|larger|smaller)$/.exec(s))) {
