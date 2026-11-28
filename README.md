@@ -31,17 +31,21 @@ VoiceOS runs custom integrations as local **stdio MCP servers**
    ```bash
    npm run -s mcp:command
    ```
-   It prints something like
-   `/usr/local/bin/node /Users/you/voicecad/node_modules/tsx/dist/cli.mjs /Users/you/voicecad/mcp/server.ts`
-   (absolute paths, so it works regardless of VoiceOS's working directory or PATH).
-3. In VoiceOS: **Settings → Integrations → Custom Integrations → Add**. Name it `VoiceCAD` and paste
-   that line as the **launch command**.
+   It prints something like `node C:/voicecad/mcp/voicecad.mjs`, with the absolute path to *your* copy
+   of the project. `mcp/voicecad.mjs` is a small plain-Node launcher for `mcp/server.ts`.
+3. In VoiceOS, open **App Store** and paste that line, and nothing else, into the **Build anything** box.
+   The hint *"Looks like an MCP server. Sending connects Voicecad directly"* should appear. Click
+   **Generate**; it should say **Voicecad connected** and save the app under **My Apps**.
+   VoiceOS only connects a pasted command directly if it starts with a bare `node`, `npx`, `uvx`, `bunx`,
+   `pnpx`, `deno` or `docker`, so don't paste a full path to `node.exe`.
+   (Older VoiceOS builds: **Settings → Integrations → Custom Integrations → Add**, and paste the same line
+   as the launch command.)
 4. Check the bottom-right status in VoiceCAD. It turns green — *MCP server connected* — once VoiceOS has
    launched the server. This indicator is driven by real heartbeats and tool calls from the MCP process.
-5. Say: **"Check VoiceCAD status."** VoiceOS should call `voicecad_status` and the status bar shows the call.
+5. Use **Agent Mode** (hold your Agent Mode shortcut; on Windows the default is Left Ctrl + Left Alt) and
+   say **"Check VoiceCAD status."** VoiceOS should call `voicecad_status` and the status bar shows the call.
 
-The simpler `npx tsx /path/to/voicecad/mcp/server.ts` from the VoiceOS guide also works if `npx` is on
-VoiceOS's PATH. If the backend uses another port, set `VOICECAD_PORT` for both processes.
+If the backend uses another port, set `VOICECAD_PORT` for both processes.
 
 Troubleshooting: the MCP server logs to stderr (`[voicecad-mcp] …`). If a tool answers *"The VoiceCAD app
 is not running"*, start `npm run dev`. You can test the server without VoiceOS using
