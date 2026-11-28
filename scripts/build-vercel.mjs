@@ -38,7 +38,8 @@ writeFileSync(path.join(fn, '.vc-config.json'), JSON.stringify({
   launcherType: 'Nodejs',
   shouldAddHelpers: false,
   supportsResponseStreaming: true, // needed for the live event stream
-  maxDuration: 60,
+  // A multi-part AI draft with validation retries can take a few minutes; 60 s cut detailed requests off.
+  maxDuration: 300,
 }, null, 2));
 
 writeFileSync(path.join(out, 'config.json'), JSON.stringify({
