@@ -57,7 +57,7 @@ export default function App() {
     <div className="too-narrow">
       <div className="logo"><Box size={16} /></div>
       <strong>VoiceCAD needs a wider screen</strong>
-      <p>The 3D workspace doesn’t fit on a phone. Open it on a laptop or tablet, or widen this window.</p>
+      <p>The 3D workspace needs at least 480 px of width. Open it on a laptop or tablet, or widen this window.</p>
     </div>
     <div className="app" onClick={() => menu && setMenu(null)}>
       <header className="toolbar">
@@ -83,7 +83,7 @@ export default function App() {
         <div className="sep" />
 
         <div className="menu-wrap" onClick={(e) => e.stopPropagation()}>
-          <button className="tb" onClick={() => setMenu(menu === 'add' ? null : 'add')}><Plus size={15} /> Add shape <ChevronDown size={12} /></button>
+          <button className="tb" onClick={() => setMenu(menu === 'add' ? null : 'add')}><Plus size={15} /> <span className="lbl2">Add shape</span> <ChevronDown size={12} /></button>
           {menu === 'add' && (
             <div className="menu">
               {SHAPES.map((s) => {
@@ -116,7 +116,7 @@ export default function App() {
 
         <div className="spacer" />
         <div className="menu-wrap" onClick={(e) => e.stopPropagation()}>
-          <button className="tb outline" onClick={() => setMenu(menu === 'export' ? null : 'export')}><Download size={15} /> Export <ChevronDown size={12} /></button>
+          <button className="tb outline" onClick={() => setMenu(menu === 'export' ? null : 'export')}><Download size={15} /> <span className="lbl2">Export</span> <ChevronDown size={12} /></button>
           {menu === 'export' && (
             <div className="menu right">
               <button onClick={exportJson}>Project JSON <small>exact parametric state</small></button>
