@@ -119,7 +119,7 @@ export const SHAPE_CATEGORIES: readonly ShapeCategory[] = ['Basic', 'Advanced', 
 
 /** Spoken / typed names that map to a registry key ("hex prism" → "prism"). Longest first. */
 export const SHAPE_ALIASES: readonly [RegExp, Shape][] = [
-  [/\b(?:hexagonal|hexagon|hex) (?:prism|bar)\b/g, 'prism'],
+  [/\b(?:hexagonal|hexagon|hex) prism\b/g, 'prism'],
   [/\b(?:half sphere|dome)\b/g, 'hemisphere'],
   [/\b(?:ramp)\b/g, 'wedge'],
   [/\b(?:pill)\b/g, 'capsule'],

@@ -2,18 +2,16 @@ import {
   AlertTriangle, Box, ChevronDown, CornerDownLeft, Download, Info, Pencil, Plus, Redo2, Ruler, ShieldCheck, TerminalSquare, Undo2, X, Zap,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { DIM_KEYS } from '../shared/geometry';
 import { exportStl } from '../shared/stl';
 import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
-import { SHAPES } from '../shared/types';
 import { api, download, useScene } from './api';
-import { GuardPanel, History, Inspector, ObjectTree, SHAPE_ICON } from './Panels';
+import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
+import { ShapeLibrary } from './ShapeLibrary';
 import { Viewport, type ViewName, type ViewRequest } from './Viewport';
 
 const VIEWS: { name: ViewName; label: string }[] = [
   { name: 'iso', label: 'Iso' }, { name: 'front', label: 'Front' }, { name: 'top', label: 'Top' }, { name: 'right', label: 'Right' },
 ];
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export default function App() {
   const { state, live, toasts, dismiss } = useScene();
@@ -82,19 +80,9 @@ export default function App() {
         </button>
         <div className="sep" />
 
-        <div className="menu-wrap" onClick={(e) => e.stopPropagation()}>
-          <button className="tb" onClick={() => setMenu(menu === 'add' ? null : 'add')}><Plus size={15} /> <span className="lbl2">Add shape</span> <ChevronDown size={12} /></button>
-          {menu === 'add' && (
-            <div className="menu">
-              {SHAPES.map((s) => {
-                const Icon = SHAPE_ICON[s];
-                return (
-                  <button key={s} onClick={() => { setAdding(s); setMenu(null); }}><Icon size={14} /> {cap(s)}</button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <button className="tb" onClick={() => setAdding('box')} title="Open the shape library">
+          <Plus size={15} /> <span className="lbl2">Add shape</span>
+        </button>
         <div className="sep" />
 
         <div className="seg" title="Camera views">
@@ -165,7 +153,7 @@ export default function App() {
         <IntegrationStatus mcp={state.mcp} blender={state.blender} revision={state.revision} live={live} />
       </footer>
 
-      {adding && <AddShapeDialog shape={adding} onClose={() => setAdding(null)} />}
+      {adding && <ShapeLibrary initial={adding} onClose={() => setAdding(null)} />}
 
       <div className="toasts">
         {toasts.map((t) => (
@@ -242,62 +230,6 @@ function IntegrationStatus({ mcp, blender, revision, live }: { mcp: McpStatus; b
       <span className="divider" />
       <span className={`dot ${live ? 'ok' : 'warn'}`} />
       <span className="status-text">Backend {live ? 'live' : 'reconnecting…'}</span>
-    </div>
-  );
-}
-
-function AddShapeDialog({ shape, onClose }: { shape: Shape; onClose: () => void }) {
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [name, setName] = useState('');
-  const [unit, setUnit] = useState('mm');
-  const first = useRef<HTMLInputElement>(null);
-  const [error, setError] = useState('');
-  useEffect(() => first.current?.focus(), []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    // Nothing is guessed: an empty or non-numeric field stops here, next to the field.
-    // Anything that is sent is still validated by the backend (sign, range, units).
-    const missing = DIM_KEYS[shape].filter((k) => !values[k]?.trim() || Number.isNaN(Number(values[k])));
-    if (missing.length) return setError(`Enter a ${missing.join(' and ')} as a number.`);
-    setError('');
-    const dims: Record<string, number> = {};
-    for (const k of DIM_KEYS[shape]) dims[k] = Number(values[k]);
-    const r = await api.command({ type: 'create', shape, name: name.trim() || undefined, unit, ...dims });
-    if (r.ok) onClose();
-    else setError(r.message ?? 'That shape was rejected.');
-  };
-
-  return (
-    <div className="scrim">
-      <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="add-shape-title" onSubmit={submit} noValidate>
-        <h2 id="add-shape-title">Add {shape}</h2>
-        <label className="num wide"><span>Name</span><input ref={first} value={name} onChange={(e) => setName(e.target.value)} placeholder="optional" /></label>
-        {DIM_KEYS[shape].map((k) => (
-          <label className="num wide" key={k}>
-            <span>{cap(k)}</span>
-            <input inputMode="decimal" value={values[k] ?? ''} onChange={(e) => setValues({ ...values, [k]: e.target.value })} />
-            <i>{unit}</i>
-          </label>
-        ))}
-        <label className="num wide">
-          <span>Unit</span>
-          <select value={unit} onChange={(e) => setUnit(e.target.value)}>
-            <option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">inches</option>
-          </select>
-        </label>
-        {error && <p className="form-error" role="alert"><AlertTriangle size={13} /> {error}</p>}
-        <p className="muted">Creates a proposal in PrecisionGuard. Stored internally in millimetres.</p>
-        <div className="actions">
-          <button className="btn primary" type="submit">Propose</button>
-          <button className="btn" type="button" onClick={onClose}>Close</button>
-        </div>
-      </form>
     </div>
   );
 }

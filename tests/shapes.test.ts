@@ -128,6 +128,15 @@ describe('shape registry', () => {
     expect(q.kind === 'command' && q.command.type === 'create' && q.command.shape).toBe('hemisphere');
   });
 
+  it('keeps aliases out of object names and targets, and reads A by B by C for box-like shapes', () => {
+    const p = parseCommand('create a hex prism named ramp pill, 30 mm diameter and 40 mm tall', null);
+    expect(p.kind === 'command' && p.command.type === 'create' && [p.command.shape, p.command.name]).toEqual(['prism', 'ramp pill']);
+    const mv = parseCommand('move the ramp to x 10 y 0 z 0', null);
+    expect(mv.kind === 'command' && mv.command.type === 'move' && mv.command.target).toBe('ramp');
+    const py = parseCommand('create a pyramid 40 by 40 by 30 mm', null);
+    expect(py.kind === 'command' && py.command.type === 'create' && py.command).toMatchObject({ shape: 'pyramid', width: 40, depth: 40, height: 30 });
+  });
+
   it('enforces rules between parameters', () => {
     const s = new SceneStore();
     const r = s.execute({ type: 'create', shape: 'capsule', diameter: 40, height: 30 }, meta);

@@ -2,7 +2,7 @@
 // it is NOT how VoiceOS commands arrive (those are structured MCP tool calls).
 import { NAMED_COLORS } from '../shared/colors';
 import type { Command, DimKey, PendingOperation } from '../shared/types';
-import { SHAPE_ALIASES } from '../shared/shapes';
+import { SHAPE_ALIASES, SHAPE_DEFS } from '../shared/shapes';
 import { UNIT_PATTERN } from '../shared/units';
 
 export type Parsed =
@@ -100,7 +100,13 @@ const clean = (name: string) => name.replace(/^(the|a|an)\s+/, '').replace(/\s+(
 
 export function parseCommand(input: string, pending: PendingOperation | null): Parsed {
   // "hex prism" → "prism", "dome" → "hemisphere": multi-word shape names become registry keys.
-  const s = SHAPE_ALIASES.reduce((t, [re, key]) => t.replace(re, key), normalize(input));
+  // Only in the shape slot of a create command — never inside an object's name or a target.
+  const n = normalize(input);
+  const nameAt = n.search(/\s(?:named|called)\s/);
+  const head = nameAt === -1 ? n : n.slice(0, nameAt);
+  const s = /^(?:create|add|make|new)\s/.test(n)
+    ? SHAPE_ALIASES.reduce((t, [re, key]) => t.replace(re, key), head) + n.slice(head.length)
+    : n;
   if (!s) return { kind: 'error', message: 'Type a command.' };
   const err = (message: string): Parsed => ({ kind: 'error', message });
   const cmd = (command: Command): Parsed => ({ kind: 'command', command });
@@ -141,7 +147,8 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     // PrecisionGuard reads the interpretation back before anything is applied.
     const triple: Lengths = {};
     const BY = '\\s*(?:by|x|×|\\*)\\s*';
-    const t = m[1] === 'box' ? new RegExp(`${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?(?![a-z])`).exec(rest) : null;
+    const boxLike = (SHAPE_DEFS as Record<string, { dims: readonly string[] }>)[m[1]]?.dims.includes('width');
+    const t = boxLike ? new RegExp(`${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?(?![a-z])`).exec(rest) : null;
     if (t) {
       const units = new Set([t[2], t[4], t[6]].filter(Boolean));
       if (units.size > 1) return err('Please use a single unit per command.');

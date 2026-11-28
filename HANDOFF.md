@@ -1,6 +1,6 @@
 # VoiceCAD — handoff (continue on any machine)
 
-Last updated: 2026-11-28 ~12:55 pm EST. Feature freeze 3:15 pm, deadline 4:00 pm.
+Last updated: 2026-11-28 ~1:05 pm EST. **All four planned steps are done and pushed.** Feature freeze 3:15 pm, deadline 4:00 pm.
 
 ## Get running
 
@@ -18,14 +18,14 @@ npm run check      # typecheck + tests + build — must stay green
 | --- | --- | --- | --- |
 | #1 | `fix/ui-must-fixes` | Confirm always visible, common create phrasings, narrow layout, dialog fixes | open, mergeable |
 | #2 | `design/precision-studio` | "Precision Studio" restyle (frontend only) | open, mergeable |
-| #3 | `feat/v3-editing-shapes` | repeated-edit fix, shape registry, shape library | **in progress — see below** |
+| #3 | `feat/v3-editing-shapes` | repeated-edit fix, shape registry, 7 new shapes, shape library | open |
 
 ## Progress on this branch
 
 - [x] Step 1 — repeated editing fix (inspector) + `tests/repeated-edit.test.ts`
 - [x] Step 2 — `shared/shapes.ts` registry + cone, pyramid, wedge, ellipsoid, hemisphere, capsule, hexagonal prism + `tests/shapes.test.ts`
-- [ ] Step 3 — shape library dialog (search, categories, real previews, generated parameter form)
-- [ ] Step 4 — browser QA at 1280×720 and 1440×900, open PR #3
+- [x] Step 3 — shape library dialog (search, categories, real previews, generated parameter form)
+- [x] Step 4 — browser QA at 1280×720 and 1440×900, PR #3 opened
 
 ## Step 1 — what the bug actually is (confirmed)
 
@@ -53,6 +53,15 @@ PrecisionGuard, undo and export need no new code paths. Missing dimensions are r
 
 Blender (`blender/voicecad_bridge.py`): add bmesh builders where they map directly; anything without a
 builder must be skipped by the bridge (not crash the sync) and labelled "not mirrored in Blender" in the app.
+
+## If there is time left before the freeze (in this order)
+
+1. Run Blender with the add-on and `scripts/verify-blender-bridge.py`: the cone, pyramid, wedge and
+   ellipsoid builders in `blender/voicecad_bridge.py` have never been run. If one is wrong, remove that
+   shape from `BLENDER_SHAPES` and set `blender: false` in `shared/shapes.ts` (a test keeps the two in step).
+2. Say a new-shape command through real VoiceOS ("create a cone 30 millimetres in diameter and 40 tall").
+3. Add a shape: one entry in `shared/shapes.ts`, one `case` in `makeGeometry` (`shared/stl.ts`), one icon
+   in `SHAPE_ICON` (`src/Panels.tsx`). `tests/shapes.test.ts` then covers it automatically.
 
 ## Rules that must not be broken
 
