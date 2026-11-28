@@ -154,6 +154,8 @@ export type Command =
   | { type: 'remove_holes'; target?: string }
   | { type: 'duplicate'; target?: string; name?: string }
   | { type: 'delete'; target?: string }
+  /** Resize an object or a whole design uniformly: by `factor`, or to ONE stated overall size. */
+  | { type: 'scale'; target?: string; factor?: number; width?: number; height?: number; depth?: number; unit?: string; assumed?: string }
   | { type: 'reset' }
   | { type: 'color'; target?: string; color: string }
   | { type: 'rename'; target?: string; name: string }
