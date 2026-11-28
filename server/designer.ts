@@ -39,6 +39,25 @@ export const AI_PROVIDER = OPENROUTER_KEY ? 'OpenRouter' : 'Anthropic';
 export const AI_MODEL = process.env.VOICECAD_AI_MODEL ?? (OPENROUTER_KEY ? 'anthropic/claude-opus-5.5' : 'claude-opus-5-5');
 const EFFORT = (process.env.VOICECAD_AI_EFFORT ?? 'medium') as 'low' | 'medium' | 'high';
 const MAX_ATTEMPTS = 3;
+// Time allowed for one design request, all attempts included. On the hosted site the platform ends the
+// function at 300 s (scripts/build-vercel.mjs), so stop before that and explain, instead of the user getting
+// a bare timeout page. Override with VOICECAD_AI_BUDGET_MS.
+const BUDGET_MS = Number(process.env.VOICECAD_AI_BUDGET_MS) || (process.env.VERCEL ? 240_000 : 180_000);
+/** Do not start another attempt with less than this left. */
+const RETRY_NEEDS_MS = 20_000;
+
+const outOfTime = (ms: number, detail = '') => new Error(
+  `The AI designer ran out of time after ${Math.round(ms / 1000)} seconds${detail}. `
+  + 'Ask for less in one go — the main parts first, details in a second request — or state the sizes yourself.',
+);
+function within<T>(work: Promise<T>, ms: number, budget: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  work.catch(() => undefined); // a late failure after the deadline must not crash the process
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(outOfTime(budget)), Math.max(0, ms)); }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 const num = z.number().nullable();
 const DesignSchema = z.object({
@@ -149,12 +168,15 @@ export type DesignResult = { kind: 'command'; command: Command; attempts: number
  * If validation fails, the exact error goes back to the model for another try.
  */
 export async function design(
-  request: string, sceneDescription: string, check: (c: Command) => string | null, complete: Complete,
+  request: string, sceneDescription: string, check: (c: Command) => string | null, complete: Complete, budgetMs = BUDGET_MS,
 ): Promise<DesignResult> {
+  const deadline = Date.now() + budgetMs;
   let prompt = `Current scene:\n${sceneDescription}\n\nUser request:\n${request}`;
   let lastError = '';
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const draft = await complete(prompt);
+    const left = deadline - Date.now();
+    if (attempt > 1 && left < Math.min(RETRY_NEEDS_MS, budgetMs / 2)) throw outOfTime(budgetMs, ` (the last draft failed validation: ${lastError})`);
+    const draft = await within(complete(prompt), left, budgetMs);
     if (draft.status === 'clarify') {
       return { kind: 'clarify', message: draft.clarification.trim() || 'Please describe the object and its size.' };
     }

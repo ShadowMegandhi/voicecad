@@ -18,7 +18,15 @@ async function post(path: string, body: unknown = {}): Promise<CommandResult> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  return res.json();
+  // A normal answer is always JSON with `ok`. Anything else (a platform timeout page, a proxy error) is turned
+  // into a rejection the user can read, and raised as a pop-up because no server notice will arrive for it.
+  const data = await res.json().catch(() => null) as CommandResult | null;
+  if (data && typeof data === 'object' && 'ok' in data) return data;
+  const message = res.status === 504
+    ? 'The server ran out of time on that request. Ask for less in one go — main parts first, details after.'
+    : `The server could not answer that request (HTTP ${res.status}). Nothing was changed.`;
+  window.dispatchEvent(new CustomEvent('voicecad-notice', { detail: message }));
+  return { ok: false, outcome: 'none', message } as CommandResult;
 }
 
 // Rejections come back over SSE as notices, so callers do not need to handle errors themselves.
@@ -55,7 +63,9 @@ export function useScene() {
       if (e.type === 'state') setState(e.state);
       else if (e.type === 'notice') notify(e.level, e.message);
     };
-    return () => es.close();
+    const onNotice = (e: Event) => notify('error', String((e as CustomEvent).detail));
+    window.addEventListener('voicecad-notice', onNotice);
+    return () => { es.close(); window.removeEventListener('voicecad-notice', onNotice); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

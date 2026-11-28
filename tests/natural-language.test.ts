@@ -126,3 +126,19 @@ describe('AI key handling', () => {
     close();
   });
 });
+
+describe('AI time budget', () => {
+  it('gives up with an explanation instead of hanging, and builds nothing', async () => {
+    const { design } = await import('../server/designer');
+    const never: Complete = () => new Promise(() => undefined);
+    await expect(design('a laptop with every key', 'empty', () => null, never, 60)).rejects.toThrow(/ran out of time/);
+  });
+
+  it('does not start another attempt when too little time is left', async () => {
+    const { design } = await import('../server/designer');
+    let calls = 0;
+    const slowBad: Complete = async () => { calls++; await new Promise((r) => setTimeout(r, 70)); return { status: 'design', clarification: '', name: 'x', parts: [], overall: { width: null, height: null, depth: null }, assumptions: [] }; };
+    await expect(design('x', 'empty', () => 'A design needs at least one part.', slowBad, 100)).rejects.toThrow(/ran out of time.*failed validation/);
+    expect(calls).toBe(1);
+  });
+});
