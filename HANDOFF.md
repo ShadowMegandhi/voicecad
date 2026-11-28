@@ -22,7 +22,7 @@ npm run check      # typecheck + tests + build — must stay green
 
 ## Progress on this branch
 
-- [ ] Step 1 — repeated editing fix (inspector) + `tests/repeated-edit.test.ts`
+- [x] Step 1 — repeated editing fix (inspector) + `tests/repeated-edit.test.ts`
 - [ ] Step 2 — `shared/shapes.ts` registry + cone, pyramid, wedge, ellipsoid, hemisphere, capsule, hexagonal prism + `tests/shapes.test.ts`
 - [ ] Step 3 — shape library dialog (search, categories, real previews, generated parameter form)
 - [ ] Step 4 — browser QA at 1280×720 and 1440×900, open PR #3

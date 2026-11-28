@@ -250,6 +250,8 @@ input:focus-visible, select:focus-visible { outline: none; }
 .num { display: flex; align-items: center; background: var(--inset); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 0 8px; height: var(--ctl); transition: border-color var(--ease); }
 .num:hover { border-color: var(--line-strong); }
 .num:focus-within { border-color: var(--select); }
+.num.pending { border-color: var(--accent-line); background: var(--accent-dim); }
+.num.pending input, .num.pending i { color: var(--accent); }
 .num span { color: var(--muted); font-size: var(--fs-xs); margin-right: 6px; white-space: nowrap; }
 .num input, .num select { flex: 1; min-width: 0; width: 100%; background: transparent; border: 0; outline: none; text-align: right; font-family: var(--mono); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .num select { font-family: var(--font); }

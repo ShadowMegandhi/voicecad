@@ -183,10 +183,12 @@ export function GuardPanel({ state }: { state: SceneState }) {
 
           <p className="muted mono">{pending.id} · validated against revision {pending.baseRevision}</p>
           <div className="actions sticky">
-            <button className="btn primary" onClick={() => api.confirm(pending.id, pending.baseRevision)}>
+            {/* preventDefault on mousedown: clicking here must not blur an inspector field, which would
+                submit a new proposal and make this click confirm a stale id. */}
+            <button className="btn primary" onMouseDown={(e) => e.preventDefault()} onClick={() => api.confirm(pending.id, pending.baseRevision)}>
               <Check size={14} /> Confirm
             </button>
-            <button className="btn" onClick={() => api.cancel(pending.id)}>
+            <button className="btn" onMouseDown={(e) => e.preventDefault()} onClick={() => api.cancel(pending.id)}>
               <X size={14} /> Cancel
             </button>
           </div>
@@ -233,30 +235,41 @@ function Field({ label, children, quote }: { label: string; children: React.Reac
 
 // ---------- Inspector ----------
 
-/** Numeric input that submits through the validated command pipeline on Enter / blur. */
-function Num({ label, value, suffix, onCommit }: { label: string; value: number; suffix: string; onCommit: (v: number) => void }) {
-  const [text, setText] = useState(fmt(value));
-  useEffect(() => setText(fmt(value)), [value]);
+/**
+ * Numeric input that submits through the validated command pipeline on Enter / blur.
+ * `value` is the committed number; `proposed` is the number in the pending proposal, if this field is part
+ * of one. The field shows the proposed number (marked pending) rather than snapping back to the committed one.
+ */
+function Num({ label, value, proposed, suffix, onCommit, rev }: {
+  label: string; value: number; proposed?: number; suffix: string; rev?: number; onCommit: (v: number) => Promise<unknown> | void;
+}) {
+  const shown = proposed ?? value;
+  const [text, setText] = useState(fmt(shown));
+  // Also re-sync when the scene revision changes, so an unsent draft never outlives a commit or undo.
+  useEffect(() => setText(fmt(shown)), [shown, rev]);
   const commit = () => {
     const v = Number(text);
-    if (text.trim() === '' || v === value) return setText(fmt(value));
-    onCommit(v); // NaN / invalid values are rejected by the backend, which raises a pop-up
-    setText(fmt(value));
+    if (text.trim() === '' || v === shown) return setText(fmt(shown));
+    // NaN / invalid values are rejected by the backend, which raises a pop-up; then restore the field.
+    void Promise.resolve(onCommit(v)).then((r) => {
+      if (r && typeof r === 'object' && 'ok' in r && !(r as { ok: boolean }).ok) setText(fmt(shown));
+    });
   };
   return (
-    <label className="num">
+    <label className={`num${proposed !== undefined ? ' pending' : ''}`} title={proposed !== undefined ? `Proposed — committed value is ${fmt(value)}` : undefined}>
       <span>{label}</span>
       <input
         value={text}
         inputMode="decimal"
         onChange={(e) => setText(e.target.value)}
+        onFocus={(e) => e.currentTarget.select()}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
-          if (e.key === 'Escape') setText(fmt(value));
+          if (e.key === 'Escape') setText(fmt(shown));
         }}
       />
-      <i>{suffix}</i>
+      <i>{proposed !== undefined ? 'pending' : suffix}</i>
     </label>
   );
 }
@@ -266,15 +279,35 @@ export function Inspector({ state }: { state: SceneState }) {
   return (
     <section className="panel grow inspector">
       <h2>Inspector</h2>
-      {!o ? <p className="empty">Select an object in the viewport or the object list to inspect and edit it.</p> : <ObjectSpecs o={o} />}
+      {!o ? <p className="empty">Select an object in the viewport or the object list to inspect and edit it.</p> : <ObjectSpecs o={o} pending={state.pending} rev={state.revision} />}
     </section>
   );
 }
 
-function ObjectSpecs({ o }: { o: CadObject }) {
+function ObjectSpecs({ o, pending, rev }: { o: CadObject; pending: SceneState['pending']; rev: number }) {
   const [name, setName] = useState(o.name);
   useEffect(() => setName(o.name), [o.name]);
-  const send = (command: Command) => void api.command(command);
+  const send = (command: Command) => api.command(command);
+
+  // A proposal that targets this object. Further edits build on it instead of silently replacing it,
+  // so changing width and then height before confirming proposes BOTH (the server still holds one proposal).
+  const mine = pending && pending.targetId === o.id && pending.after ? pending : null;
+  const dimProp = mine?.kind === 'modify' ? mine.after!.dimensions : null;
+  const posProp = mine?.kind === 'move' ? mine.after!.position : null;
+  const editDim = (k: (typeof DIM_KEYS)[Shape][number], val: number) => {
+    const next: Record<string, number> = {};
+    for (const kk of DIM_KEYS[o.shape]) if (dimProp && dimProp[kk] !== o.dimensions[kk]) next[kk] = dimProp[kk]!;
+    next[k] = val;
+    for (const kk of Object.keys(next)) if (next[kk] === o.dimensions[kk as typeof k]) delete next[kk];
+    // Everything typed back to the committed values: that is a cancel, not an empty modify.
+    if (Object.keys(next).length === 0) return mine ? api.cancel(mine.id) : undefined;
+    return send({ type: 'modify', target: o.id, ...next });
+  };
+  const editPos = (k: 'x' | 'y' | 'z', val: number) => {
+    const next = { ...(posProp ?? o.position), [k]: val };
+    if (next.x === o.position.x && next.y === o.position.y && next.z === o.position.z) return mine ? api.cancel(mine.id) : undefined;
+    return send({ type: 'move', target: o.id, ...next });
+  };
   const Icon = SHAPE_ICON[o.shape];
   const v = volume(o);
   const area = surfaceArea(o);
@@ -289,7 +322,7 @@ function ObjectSpecs({ o }: { o: CadObject }) {
           className="name-input"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          onBlur={() => (name.trim() && name !== o.name ? send({ type: 'rename', target: o.id, name }) : setName(o.name))}
+          onBlur={() => (name.trim() && name !== o.name ? void send({ type: 'rename', target: o.id, name }) : setName(o.name))}
           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         />
         <span className="meta">{o.shape} · {o.id}</span>
@@ -298,21 +331,29 @@ function ObjectSpecs({ o }: { o: CadObject }) {
       <h3>Geometry</h3>
       <div className="nums">
         {DIM_KEYS[o.shape].map((k) => (
-          <Num key={k} label={cap(k)} value={o.dimensions[k]!} suffix="mm" onCommit={(val) => send({ type: 'modify', target: o.id, [k]: val })} />
+          <Num
+            key={k} label={cap(k)} value={o.dimensions[k]!} suffix="mm" rev={rev}
+            proposed={dimProp && dimProp[k] !== o.dimensions[k] ? dimProp[k] : undefined}
+            onCommit={(val) => editDim(k, val)}
+          />
         ))}
       </div>
 
       <h3>Transform · position of centre</h3>
       <div className="nums three">
         {(['x', 'y', 'z'] as const).map((k) => (
-          <Num key={k} label={k.toUpperCase()} value={o.position[k]} suffix="mm" onCommit={(val) => send({ type: 'move', target: o.id, [k]: val })} />
+          <Num
+            key={k} label={k.toUpperCase()} value={o.position[k]} suffix="mm" rev={rev}
+            proposed={posProp && posProp[k] !== o.position[k] ? posProp[k] : undefined}
+            onCommit={(val) => editPos(k, val)}
+          />
         ))}
       </div>
 
       <h3>Transform · rotation</h3>
       <div className="nums three">
         {(['x', 'y', 'z'] as const).map((k) => (
-          <Num key={k} label={k.toUpperCase()} value={o.rotation[k]} suffix="°" onCommit={(val) => send({ type: 'rotate', target: o.id, axis: k, angle: val, relative: false })} />
+          <Num key={k} label={k.toUpperCase()} value={o.rotation[k]} suffix="°" rev={rev} onCommit={(val) => send({ type: 'rotate', target: o.id, axis: k, angle: val, relative: false })} />
         ))}
       </div>
 
@@ -324,7 +365,7 @@ function ObjectSpecs({ o }: { o: CadObject }) {
             type="color"
             defaultValue={o.color}
             key={o.color}
-            onBlur={(e) => e.target.value !== o.color && send({ type: 'color', target: o.id, color: e.target.value })}
+            onBlur={(e) => e.target.value !== o.color && void send({ type: 'color', target: o.id, color: e.target.value })}
           />
           <span className="mono">{o.color}</span>
         </dd>
