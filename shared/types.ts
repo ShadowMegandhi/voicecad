@@ -135,6 +135,8 @@ export interface SceneState {
   revision: number;
   objects: CadObject[];
   selectedId: string | null;
+  /** Every selected object id; always contains `selectedId` (the most recent one) when that is set. */
+  selectedIds: string[];
   pending: PendingOperation | null;
   precisionMode: boolean;
   canUndo: boolean;
@@ -201,7 +203,12 @@ export type Command =
   /** Rounded edges and/or smoothing. Changes the shape, so it is proposed and needs confirmation. */
   | { type: 'finish'; target?: string; bevel?: number; smooth?: number; unit?: string }
   | { type: 'rename'; target?: string; name: string }
-  | { type: 'select'; target: string | null };
+  /** `add` toggles the object in the current selection instead of replacing it. A design name selects all its parts. */
+  | { type: 'select'; target: string | null; add?: boolean }
+  /** Put objects (default: the current selection) into a named group. Nothing moves. */
+  | { type: 'group'; name?: string; targets?: string[] }
+  /** Dissolve a group by name, or take one object out of its group. Nothing moves. */
+  | { type: 'ungroup'; target?: string };
 
 export interface CommandMeta {
   source: CommandSource;

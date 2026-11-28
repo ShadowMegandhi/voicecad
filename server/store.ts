@@ -1,5 +1,6 @@
 // Authoritative scene store + command engine.
 // Every mutation — voice (MCP), typed text or manual UI — goes through execute()/confirm().
+import * as THREE from 'three';
 import { shapeDef } from '../shared/shapes';
 import { DEFAULT_COLOR, parseColor } from '../shared/colors';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
@@ -37,6 +38,8 @@ const posText = (p: Vec3) => `X ${fmt(p.x)}, Y ${fmt(p.y)}, Z ${fmt(p.z)} mm`;
 export class SceneStore {
   private objects: CadObject[] = [];
   private selectedId: string | null = null;
+  /** Multi-selection. Read it through selection(): it is pruned and always includes selectedId. */
+  private selectedIds: string[] = [];
   private revision = 0;
   private pending: PendingOperation | null = null;
   private pendingHistoryId: number | null = null;
@@ -102,11 +105,20 @@ export class SceneStore {
     return { ...this.mcp, processAlive: hb !== null && Date.now() - hb < MCP_ALIVE_MS };
   }
 
+  /** Ids of every selected object that still exists. Anything that sets only `selectedId` collapses it to that one. */
+  private selection(): string[] {
+    const alive = new Set(this.objects.map((o) => o.id));
+    if (!this.selectedId || !alive.has(this.selectedId)) return [];
+    const ids = this.selectedIds.filter((id) => alive.has(id));
+    return ids.includes(this.selectedId) ? ids : [this.selectedId];
+  }
+
   getState(): SceneState {
     return structuredClone({
       revision: this.revision,
       objects: this.objects,
       selectedId: this.selectedId,
+      selectedIds: this.selection(),
       pending: this.pending,
       precisionMode: this.precisionMode,
       canUndo: this.undoStack.length > 0,
@@ -854,10 +866,34 @@ export class SceneStore {
       }
 
       case 'rotate': {
-        const before = this.resolve(cmd.target);
         const axis = String(cmd.axis ?? '').trim().toLowerCase();
         if (axis !== 'x' && axis !== 'y' && axis !== 'z') throw new CadError('Rotation axis must be X, Y or Z.');
         const angle = this.finite(cmd.angle, 'Angle');
+        const group = this.groupMembers(cmd.target);
+        if (group) {
+          // Rotate a whole design as one rigid body about the centre of its bounding box.
+          if (!(angle % 360)) throw new CadError(`"${group[0].group}" already has that rotation.`);
+          const b = this.bounds(group);
+          const pivot = new THREE.Vector3((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);
+          const turn = new THREE.Quaternion().setFromAxisAngle(
+            new THREE.Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0), (angle * Math.PI) / 180);
+          const r3 = (v: number) => (Math.round(v * 1000) / 1000) || 0;
+          const deg = (rad: number) => r3((rad * 180) / Math.PI);
+          const items = group.map((o) => {
+            const p = new THREE.Vector3(o.position.x, o.position.y, o.position.z).sub(pivot).applyQuaternion(turn).add(pivot);
+            const own = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+              (o.rotation.x * Math.PI) / 180, (o.rotation.y * Math.PI) / 180, (o.rotation.z * Math.PI) / 180, 'XYZ'));
+            const e = new THREE.Euler().setFromQuaternion(turn.clone().multiply(own), 'XYZ');
+            return { before: o, after: { ...o, position: { x: r3(p.x), y: r3(p.y), z: r3(p.z) }, rotation: { x: deg(e.x), y: deg(e.y), z: deg(e.z) } } };
+          });
+          const op = this.makeOp('rotate', meta, `Rotate design (${group.length} parts)`,
+            `Rotate "${group[0].group}" by ${fmt(angle)}° about ${axis.toUpperCase()}, around its centre`, null, null,
+            [{ label: `Turn about ${axis.toUpperCase()}`, from: '0°', to: `${fmt(angle)}°, all ${group.length} parts together` }]);
+          op.items = items;
+          op.targetName = group[0].group!;
+          return op;
+        }
+        const before = this.resolve(cmd.target);
         const relative = cmd.relative ?? true;
         const next = ((relative ? before.rotation[axis] + angle : angle) % 360) || 0; // || 0 normalises -0
         if (next === before.rotation[axis]) throw new CadError(`"${before.name}" already has that rotation.`);
@@ -870,6 +906,28 @@ export class SceneStore {
       }
 
       case 'duplicate': {
+        const group = this.groupMembers(cmd.target);
+        if (group) {
+          // Copy a whole design: new ids, a new unique name, placed beside the original.
+          const old = group[0].group!;
+          const name = cmd.name?.trim() || this.uniqueGroupName(`${old} copy`);
+          if (this.objects.some((o) => o.group?.toLowerCase() === name.toLowerCase())) {
+            throw new CadError(`A design named "${name}" already exists. Names must be unique.`);
+          }
+          this.assertNameFree(name);
+          const dx = this.bounds(group).size.x + 10;
+          const copies: CadObject[] = group.map((o, i) => {
+            const partName = o.name.toLowerCase().startsWith(`${old.toLowerCase()} `) ? `${name}${o.name.slice(old.length)}` : `${name} ${o.name}`;
+            this.assertNameFree(partName);
+            return { ...structuredClone(o), id: `obj_${this.nextObject + i}`, name: partName, group: name, position: { ...o.position, x: o.position.x + dx } };
+          });
+          const op = this.makeOp('create', meta, `Duplicate design (${copies.length} parts)`,
+            `Duplicate "${old}" as "${name}": ${copies.length} parts, ${fmt(dx)} mm to the right`, null, null,
+            [{ label: 'Copy', from: null, to: `"${name}" — ${copies.length} parts, shifted X +${fmt(dx)} mm` }]);
+          op.items = copies.map((o) => ({ before: null, after: o }));
+          op.targetName = name;
+          return op;
+        }
         const src = this.resolve(cmd.target);
         const name = cmd.name?.trim() || this.uniqueName(`${src.name} copy`);
         this.assertNameFree(name);
@@ -945,10 +1003,99 @@ export class SceneStore {
     const text = meta.typedText ?? meta.relayedText ?? `${cmd.type} command`;
     try {
       if (cmd.type === 'select') {
-        const target = cmd.target === null ? null : this.resolve(cmd.target);
-        this.selectedId = target?.id ?? null;
+        const current = this.selection();
+        const members = cmd.target === null ? null : this.groupMembers(cmd.target);
+        let message: string;
+        if (cmd.target === null) {
+          this.selectedIds = [];
+          message = 'Selection cleared.';
+        } else if (members) {
+          // A design name selects every part of it.
+          const ids = members.map((o) => o.id);
+          this.selectedIds = cmd.add ? [...current.filter((id) => !ids.includes(id)), ...ids] : ids;
+          message = `Selected "${members[0].group}" (${members.length} parts).`;
+        } else {
+          const target = this.resolve(cmd.target);
+          if (!cmd.add) this.selectedIds = [target.id];
+          else if (current.includes(target.id)) this.selectedIds = current.filter((id) => id !== target.id);
+          else this.selectedIds = [...current, target.id];
+          message = cmd.add && !this.selectedIds.includes(target.id) ? `Removed "${target.name}" from the selection.` : `Selected "${target.name}".`;
+        }
+        this.selectedId = this.selectedIds.at(-1) ?? null;
         this.publish();
-        return this.result(true, 'none', target ? `Selected "${target.name}".` : 'Selection cleared.');
+        return this.result(true, 'none', message);
+      }
+
+      // Grouping only changes labels, never geometry, so it applies at once (and is undoable), like rename.
+      if (cmd.type === 'group' || cmd.type === 'ungroup' || (cmd.type === 'rename' && this.groupMembers(cmd.target))) {
+        if (this.pending) throw new CadError('Confirm or cancel the pending operation first.');
+        const byId = (ids: string[]) => this.objects.filter((o) => ids.includes(o.id));
+        let label: string;
+        let apply: (o: CadObject) => CadObject;
+        let ids: string[];
+        if (cmd.type === 'group') {
+          const picked = cmd.targets?.length
+            ? cmd.targets.flatMap((t) => this.groupMembers(t) ?? [this.resolve(t)])
+            : byId(this.selection());
+          const targets = [...new Map(picked.map((o) => [o.id, o])).values()];
+          const wanted = String(cmd.name ?? '').trim();
+          const existing = wanted ? this.objects.find((o) => o.group?.toLowerCase() === wanted.toLowerCase())?.group : undefined;
+          if (targets.length < (existing ? 1 : 2)) {
+            throw new CadError('Select at least two objects to group (shift-click adds to the selection), or name the objects.');
+          }
+          if (wanted && !existing) this.assertNameFree(wanted);
+          const name = existing ?? (wanted || this.uniqueGroupName('group'));
+          const moved = targets.filter((o) => o.group && o.group !== name).length;
+          if (targets.every((o) => o.group === name)) throw new CadError(`Those objects are already in "${name}".`);
+          ids = targets.map((o) => o.id);
+          apply = (o) => ({ ...o, group: name });
+          label = `${existing ? 'Add' : 'Group'} ${targets.length} object${targets.length === 1 ? '' : 's'} ${existing ? 'to' : 'as'} "${name}"`
+            + (moved ? ` (${moved} moved out of another group)` : '');
+          this.selectedIds = [...new Set([...this.objects.filter((o) => o.group === name).map((o) => o.id), ...ids])];
+        } else if (cmd.type === 'ungroup') {
+          let members = this.groupMembers(cmd.target);
+          if (!members && !String(cmd.target ?? '').trim()) {
+            // No name given: the group the current selection belongs to, if that is unambiguous.
+            const groups = [...new Set(byId(this.selection()).map((o) => o.group).filter(Boolean))];
+            if (groups.length !== 1) throw new CadError('Please say which group to ungroup.');
+            members = this.objects.filter((o) => o.group === groups[0]);
+          }
+          if (members) {
+            ids = members.map((o) => o.id);
+            label = `Ungroup "${members[0].group}" (${members.length} part${members.length === 1 ? '' : 's'})`;
+          } else {
+            const obj = this.resolve(cmd.target);
+            if (!obj.group) throw new CadError(`"${obj.name}" is not in a group.`);
+            ids = [obj.id];
+            label = `Remove "${obj.name}" from "${obj.group}"`;
+          }
+          apply = ({ group: _dropped, ...rest }) => rest;
+          this.selectedIds = ids;
+        } else {
+          const members = this.groupMembers(cmd.target)!;
+          const old = members[0].group!;
+          const name = String(cmd.name ?? '').trim();
+          if (!name) throw new CadError('Please specify the new name.');
+          if (name === old) throw new CadError(`The design is already named "${name}".`);
+          if (this.objects.some((o) => o.group?.toLowerCase() === name.toLowerCase() && o.group !== old)) {
+            throw new CadError(`A design named "${name}" already exists. Names must be unique.`);
+          }
+          this.assertNameFree(name);
+          ids = members.map((o) => o.id);
+          // Parts named after the design ("desk top") follow the new name.
+          const renamed = (o: CadObject) => (o.name.toLowerCase().startsWith(`${old.toLowerCase()} `) ? `${name}${o.name.slice(old.length)}` : o.name);
+          for (const o of members) if (renamed(o) !== o.name) this.assertNameFree(renamed(o), o.id);
+          apply = (o) => ({ ...o, group: name, name: renamed(o) });
+          label = `Rename design "${old}" to "${name}"`;
+          this.selectedIds = ids;
+        }
+        this.pushUndo(label);
+        this.objects = this.objects.map((o) => (ids.includes(o.id) ? apply(o) : o));
+        this.selectedId = this.selectedIds.at(-1) ?? null;
+        this.revision++;
+        this.log(meta, meta.typedText ?? meta.relayedText ?? label, 'committed', label);
+        this.publish();
+        return this.result(true, 'committed', `${label}. Nothing was moved.`);
       }
 
       if (cmd.type === 'color' || cmd.type === 'rename' || cmd.type === 'material') {
@@ -985,7 +1132,8 @@ export class SceneStore {
       }
 
       const op = this.build(cmd, meta);
-      if (cmd.type === 'create' || cmd.type === 'duplicate') this.nextObject++;
+      if (cmd.type === 'duplicate' && op.items) this.nextObject += op.items.length;
+      else if (cmd.type === 'create' || cmd.type === 'duplicate') this.nextObject++;
       if (cmd.type === 'table' || cmd.type === 'assembly' || cmd.type === 'path') this.nextObject += op.items!.length;
 
       // Designs made of parts include sizes the user did not state, so they always need confirmation.

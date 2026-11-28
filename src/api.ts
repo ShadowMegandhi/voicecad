@@ -35,7 +35,7 @@ export const api = {
   text: (text: string) => post('/api/text', { text }),
   confirm: (operationId: string, revision: number) => post('/api/confirm', { operationId, revision, source: 'manual' }),
   cancel: (operationId: string) => post('/api/cancel', { operationId, source: 'manual' }),
-  select: (target: string | null) => post('/api/select', { target }),
+  select: (target: string | null, add = false) => post('/api/select', { target, add }),
   undo: () => post('/api/undo', { source: 'manual' }),
   redo: () => post('/api/redo', { source: 'manual' }),
   setPrecision: (precision: boolean) => post('/api/mode', { precision }),

@@ -68,6 +68,11 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setMenu(null); setDraw(null); }
+      // Ctrl/Cmd+G groups the selection; with Shift it ungroups the selected group. Refusals arrive as pop-ups.
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        void api.command(e.shiftKey ? { type: 'ungroup' } : { type: 'group' });
+      }
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();

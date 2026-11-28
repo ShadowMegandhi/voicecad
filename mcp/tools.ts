@@ -147,6 +147,28 @@ server.registerTool('select_object', {
   inputSchema: z.strictObject({ target: z.string().min(1).describe('Object name or ID.') }),
 }, ({ target: t }) => run('select_object', { type: 'select', target: t }));
 
+server.registerTool('group_objects', {
+  description:
+    'Put objects into a named group so they can be moved, rotated, resized, duplicated or deleted together ("group these", "group the case and the fan as computer", '
+    + '"add the fan to the computer group"). Nothing moves and every part stays individually editable. Omit targets to group the current selection. '
+    + 'Using the name of an existing group adds the objects to it. Takes effect immediately and can be undone.',
+  inputSchema: z.strictObject({
+    name: z.string().min(1).max(60).optional().describe('Name for the group, e.g. "computer". Omit to get an automatic name.'),
+    targets: z.array(z.string().min(1)).max(60).optional().describe('Object names or IDs to group. Omit to use the current selection.'),
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('group_objects', { type: 'group', ...rest }, spoken_request));
+
+server.registerTool('ungroup', {
+  description:
+    'Dissolve a group or design by its name ("ungroup the desk"), or take one object out of its group by giving that object\'s name ("remove the board from the group"). '
+    + 'The parts stay exactly where they are as separate objects. Omit target to ungroup the group that is currently selected. Takes effect immediately and can be undone.',
+  inputSchema: z.strictObject({
+    target: z.string().min(1).optional().describe('Group name to dissolve, or one object name to remove from its group.'),
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('ungroup', { type: 'ungroup', ...rest }, spoken_request));
+
 server.registerTool('scale_object', {
   description:
     'Propose resizing an object, or a whole design by its name, keeping its proportions ("make the desk bigger", "scale it by 20 percent", "resize the desk to 1400 mm wide"). '
