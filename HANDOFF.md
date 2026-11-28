@@ -12,13 +12,17 @@ npm run dev        # http://localhost:8787
 npm run check      # typecheck + tests + build — must stay green
 ```
 
-## Branches and pull requests (stacked — merge in order)
+## Pull requests — merge #3 only
 
-| PR | Branch | What | State |
-| --- | --- | --- | --- |
-| #1 | `fix/ui-must-fixes` | Confirm always visible, common create phrasings, narrow layout, dialog fixes | open, mergeable |
-| #2 | `design/precision-studio` | "Precision Studio" restyle (frontend only) | open, mergeable |
-| #3 | `feat/v3-editing-shapes` | repeated-edit fix, shape registry, 7 new shapes, shape library | open |
+| PR | Branch | State |
+| --- | --- | --- |
+| **#3** | `feat/v3-editing-shapes` | **Merge this one.** Contains #1 and #2 and has `main` merged in (multi-part designs, AI designer) as of ~1:10 pm. 138 tests pass. |
+| #2 | `design/precision-studio` | Superseded by #3. Conflicts with `main` now — close it, don't resolve. |
+| #1 | `fix/ui-must-fixes` | Superseded by #3. Conflicts with `main` now — close it, don't resolve. |
+
+If `main` moves again before #3 is merged: `git merge origin/main` on this branch. Expect conflicts in
+`server/parser.ts`, `src/App.tsx`, `src/Panels.tsx`, `src/Viewport.tsx`, `src/styles.css`. Keep both sides;
+`npm run check` must stay green.
 
 ## Progress on this branch
 
