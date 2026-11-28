@@ -67,16 +67,29 @@ function extractDims(s: string): { dims: Lengths; error?: string } {
     if (unit) units.add(unit);
   };
   let rest = s;
-  // "80 millimetres wide", "20 mm in diameter"
-  rest = rest.replace(new RegExp(`${NUM}\\s*${UNIT}?\\s*(?:in\\s+)?${DIM}\\b`, 'g'), (_m, n, u, w) => {
-    put(w, n, u);
+  // Adjective form is unambiguous: "80 millimetres wide", "20 mm in diameter"
+  rest = rest.replace(new RegExp(`${NUM}\\s*${UNIT}?\\s*(?:(wide|tall|high|deep|long|thick|across)|in\\s+(diameter|radius))\\b`, 'g'), (_m, n, u, adj, noun) => {
+    put(adj ?? noun, n, u);
     return ' ';
   });
-  // "width of 80 mm", "height to -5 millimetres", "diameter 20"
-  rest.replace(new RegExp(`\\b${DIM}\\s*(?:of|to|is|at)?\\s*${NUM}\\s*${UNIT}?`, 'g'), (_m, w, n, u) => {
-    put(w, n, u);
-    return ' ';
-  });
+  // Noun forms: "width of 80 mm" (noun first) or "80 mm width" (number first). Whichever comes first in
+  // the text sets the reading, so "width 100 mm height 20 mm" is not read as "100 mm height".
+  const NOUN = '(width|height|depth|length|thickness|diameter|radius)';
+  const nounFirst = () => {
+    rest = rest.replace(new RegExp(`\\b${NOUN}\\s*(?:of|to|is|at)?\\s*${NUM}\\s*${UNIT}?(?![a-z])`, 'g'), (_m, w, n, u) => {
+      put(w, n, u);
+      return ' ';
+    });
+  };
+  const numberFirst = () => {
+    rest = rest.replace(new RegExp(`${NUM}\\s*${UNIT}?\\s*${NOUN}\\b`, 'g'), (_m, n, u, w) => {
+      put(w, n, u);
+      return ' ';
+    });
+  };
+  const firstNoun = rest.search(new RegExp(`\\b${NOUN}\\b`));
+  const firstNum = rest.search(/-?\d/);
+  if (firstNoun !== -1 && (firstNum === -1 || firstNoun < firstNum)) { nounFirst(); numberFirst(); } else { numberFirst(); nounFirst(); }
   if (units.size > 1) return { dims, error: 'Please use a single unit per command.' };
   if (units.size === 1) dims.unit = [...units][0];
   return { dims };
@@ -99,11 +112,25 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
   let m: RegExpExecArray | null;
 
   // create a box named base plate 80 millimetres wide 50 millimetres deep and 10 millimetres tall
-  if ((m = /^(?:create|add|make|new)\s+(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|-?\d)|$)(.*)$/.exec(s))
+  if ((m = /^(?:create|add|make|new)\s+(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|-?\d|(?:width|height|depth|length|thickness|diameter|radius)\s+(?:of\s+)?-?\d)|$)(.*)$/.exec(s))
     && !/^(it|the)$/.test(m[1])) {
-    const { dims, error } = extractDims(m[3] ?? '');
+    let rest = m[3] ?? '';
+    // "100 by 50 by 20 mm" / "100 x 50 x 20" → width × depth × height (footprint, then thickness).
+    // PrecisionGuard reads the interpretation back before anything is applied.
+    const triple: Lengths = {};
+    const BY = '\\s*(?:by|x|×|\\*)\\s*';
+    const t = m[1] === 'box' ? new RegExp(`${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?(?![a-z])`).exec(rest) : null;
+    if (t) {
+      const units = new Set([t[2], t[4], t[6]].filter(Boolean));
+      if (units.size > 1) return err('Please use a single unit per command.');
+      triple.width = Number(t[1]); triple.depth = Number(t[3]); triple.height = Number(t[5]);
+      if (units.size === 1) triple.unit = [...units][0];
+      rest = rest.replace(t[0], ' ');
+    }
+    const { dims, error } = extractDims(rest);
     if (error) return err(error);
-    return cmd({ type: 'create', shape: m[1], name: m[2] ? clean(m[2]) : undefined, ...dims });
+    if (triple.unit && dims.unit && triple.unit !== dims.unit) return err('Please use a single unit per command.');
+    return cmd({ type: 'create', shape: m[1], name: m[2] ? clean(m[2]) : undefined, ...triple, ...dims });
   }
 
   // actually make it 90 millimetres  → correct the single dimension of the pending proposal
@@ -165,7 +192,7 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
   }
 
   return err(
-    'Command not understood. Try: "create a box named base plate, 80 mm wide, 50 mm deep and 10 mm tall", '
+    'Command not understood. Try: "create a box 80 by 50 by 10 mm", "create a box named base plate, 80 mm wide, 50 mm deep and 10 mm tall", '
     + '"change the base plate width to 100 mm", "move mounting boss to x 0 y 25 z 0", "confirm", "cancel", "undo".',
   );
 }

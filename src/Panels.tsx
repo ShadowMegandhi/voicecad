@@ -154,7 +154,8 @@ export function GuardPanel({ state }: { state: SceneState }) {
               : 'Shown as a cyan ghost in the viewport. The committed model is untouched.'}
           </p>
 
-          <div className="actions">
+          <p className="muted mono">{pending.id} · validated against revision {pending.baseRevision}</p>
+          <div className="actions sticky">
             <button className="btn primary" onClick={() => api.confirm(pending.id, pending.baseRevision)}>
               <Check size={14} /> Confirm
             </button>
@@ -162,7 +163,6 @@ export function GuardPanel({ state }: { state: SceneState }) {
               <X size={14} /> Cancel
             </button>
           </div>
-          <p className="muted mono">{pending.id} · validated against revision {pending.baseRevision}</p>
         </div>
       )}
     </section>

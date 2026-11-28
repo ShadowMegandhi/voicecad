@@ -49,6 +49,12 @@ export default function App() {
   };
 
   return (
+    <>
+    <div className="too-narrow">
+      <div className="logo"><Box size={16} /></div>
+      <strong>VoiceCAD needs a wider screen</strong>
+      <p>The 3D workspace doesn’t fit on a phone. Open it on a laptop or tablet, or widen this window.</p>
+    </div>
     <div className="app" onClick={() => menu && setMenu(null)}>
       <header className="toolbar">
         <div className="brand">
@@ -62,10 +68,10 @@ export default function App() {
         <div className="sep" />
 
         <button className="tb" disabled={!state.canUndo || !!state.pending} onClick={() => api.undo()} title={state.undoLabel ? `Undo: ${state.undoLabel}` : 'Nothing to undo'}>
-          <Undo2 size={15} /> Undo
+          <Undo2 size={15} /> <span className="lbl">Undo</span>
         </button>
         <button className="tb" disabled={!state.canRedo || !!state.pending} onClick={() => api.redo()} title={state.redoLabel ? `Redo: ${state.redoLabel}` : 'Nothing to redo'}>
-          <Redo2 size={15} /> Redo
+          <Redo2 size={15} /> <span className="lbl">Redo</span>
         </button>
         <div className="sep" />
 
@@ -90,7 +96,7 @@ export default function App() {
           ))}
         </div>
         <button className={`tb toggle${showDims ? ' on' : ''}`} onClick={() => setShowDims(!showDims)} title="Show dimension annotations">
-          <Ruler size={15} /> Dimensions
+          <Ruler size={15} /> <span className="lbl">Dimensions</span>
         </button>
         <button
           className={`tb toggle${state.precisionMode ? ' on' : ' amber'}`}
@@ -98,7 +104,7 @@ export default function App() {
           title="Precision Mode previews every geometry change before applying it. Off = Rapid Mode."
         >
           {state.precisionMode ? <ShieldCheck size={15} /> : <Zap size={15} />}
-          {state.precisionMode ? 'Precision Mode' : 'Rapid Mode'}
+          <span className="lbl">{state.precisionMode ? 'Precision Mode' : 'Rapid Mode'}</span>
         </button>
 
         <div className="spacer" />
@@ -152,6 +158,7 @@ export default function App() {
         ))}
       </div>
     </div>
+    </>
   );
 }
 
@@ -166,12 +173,13 @@ function CommandBar() {
   return (
     <form className="cmd" onSubmit={submit}>
       <span className="cmd-label" title="Parsed by a small deterministic parser. This is not VoiceOS.">
-        <Keyboard size={14} /> Text command
+        <Keyboard size={14} /> <span className="lbl">Text command</span>
       </span>
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder='Typed fallback (not voice) — e.g. "change the base plate width to 100 mm", "confirm", "undo"'
+        placeholder='Type a command — e.g. "create a box 80 by 50 by 10 mm", then "confirm"'
+        aria-label="Text command"
         spellCheck={false}
       />
       <button className="btn" type="submit">Send</button>
@@ -203,12 +211,12 @@ function IntegrationStatus({ mcp, live }: { mcp: McpStatus; live: boolean }) {
       ? 'no tool calls yet'
       : 'add it in VoiceOS → Settings → Integrations';
   return (
-    <div className="status-bar">
+    <div className="status-bar" title={`${headline} · ${detail} · Backend ${live ? 'live' : 'reconnecting…'}`}>
       <span className={`dot ${tone}`} />
-      <span><b>{headline}</b> · {detail}</span>
+      <span className="status-text"><b>{headline}</b><span className="detail"> · {detail}</span></span>
       <span className="divider" />
       <span className={`dot ${live ? 'ok' : 'warn'}`} />
-      <span>Backend {live ? 'live' : 'reconnecting…'}</span>
+      <span className="status-text">Backend {live ? 'live' : 'reconnecting…'}</span>
     </div>
   );
 }

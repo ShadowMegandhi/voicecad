@@ -47,7 +47,8 @@ p { margin: 0; }
   border-bottom: 1px solid var(--line);
   position: relative; z-index: 30;
 }
-.brand { display: flex; align-items: center; gap: 8px; margin-right: 6px; }
+.brand { display: flex; align-items: center; gap: 8px; margin-right: 6px; flex: none; white-space: nowrap; }
+.logo { flex: none; }
 .brand strong { display: block; font-size: 13px; letter-spacing: 0.02em; line-height: 1.1; }
 .brand small { color: var(--cyan); font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; }
 .logo {
@@ -242,3 +243,36 @@ input[type='color'] { width: 26px; height: 20px; padding: 0; border: 1px solid v
 
 ::-webkit-scrollbar { width: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
+
+/* ---------- PrecisionGuard: keep Confirm / Cancel in view ---------- */
+.actions.sticky {
+  position: sticky; bottom: 0; z-index: 1;
+  margin: 0 -10px -10px; padding: 8px 10px;
+  background: var(--panel); border-top: 1px solid var(--line);
+}
+
+/* ---------- narrower windows ---------- */
+.too-narrow { display: none; }
+
+@media (max-width: 1180px) {
+  .app { grid-template-columns: 200px minmax(0, 1fr) 272px; }
+  .status-bar .detail { display: none; }
+  .brand small { display: none; }
+}
+@media (max-width: 1000px) {
+  .app { grid-template-columns: 180px minmax(0, 1fr) 248px; }
+  .project, .project + .sep { display: none; }
+  .toolbar .tb .lbl, .cmd-label .lbl, .status-bar .status-text { display: none; }
+  .toolbar .tb { padding: 0 7px; }
+  .hud { right: 10px; }
+  .pending-hud { right: auto; }
+}
+@media (max-width: 640px) {
+  .app { display: none; }
+  .too-narrow {
+    height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; padding: 24px; text-align: center;
+  }
+  .too-narrow strong { font-size: 16px; }
+  .too-narrow p { max-width: 280px; color: var(--muted); font-size: 13px; }
+}
