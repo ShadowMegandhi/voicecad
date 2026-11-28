@@ -1,8 +1,8 @@
 import {
-  AlertTriangle, ArrowRight, Ban, Box, Check, Circle, CircleDot, Clock, Cone, Copy, Cylinder, Egg, Hexagon, Info, Pill, Plus, Pyramid, Replace, ShieldCheck, Smile, Sunrise, Trash2, TriangleRight, X,
+  AlertTriangle, ArrowRight, Ban, Box, Check, ChevronDown, ChevronRight, Circle, CircleDot, Clock, Cone, Copy, Cylinder, Egg, Folder, Group, Hexagon, Info, Pill, Plus, Pyramid, Replace, ShieldCheck, Smile, Sunrise, Trash2, TriangleRight, Ungroup, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { DIM_KEYS, surfaceArea, volume } from '../shared/geometry';
+import { DIM_KEYS, aabbHalf, surfaceArea, volume } from '../shared/geometry';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import type { CadObject, Change, Command, CommandSource, HistoryEntry, SceneState, Shape } from '../shared/types';
 import { SHAPE_DEFS } from '../shared/shapes';
@@ -39,10 +39,45 @@ export function ObjectTree({ state, onAdd, onExample }: { state: SceneState; onA
   }, [menu]);
   const deletingIds = deletingIdsOf(pending, objects);
   const creating = pending?.kind === 'create' ? ghostsOf(pending) : [];
+  const selected = new Set(state.selectedIds ?? (selectedId ? [selectedId] : []));
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [naming, setNaming] = useState<string | null>(null);
+  // Shift / Cmd / Ctrl-click adds to (or removes from) the selection.
+  const pick = (e: React.MouseEvent, target: string) => void api.select(target, e.shiftKey || e.metaKey || e.ctrlKey);
+  const toggle = (g: string) => setCollapsed((c) => { const n = new Set(c); if (!n.delete(g)) n.add(g); return n; });
+  const makeGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = await api.command({ type: 'group', name: naming?.trim() || undefined });
+    if (r.ok) setNaming(null);
+  };
+  const row = (o: CadObject, child: boolean) => {
+    const Icon = SHAPE_ICON[o.shape];
+    const deleting = deletingIds.has(o.id);
+    return (
+      <button
+        key={o.id}
+        className={`row${child ? ' child' : ''}${selected.has(o.id) ? ' selected' : ''}${deleting ? ' deleting' : ''}`}
+        onClick={(e) => pick(e, o.id)}
+        aria-pressed={selected.has(o.id)}
+      >
+        <Icon size={14} style={{ color: o.color }} />
+        <span className="name">{o.name}</span>
+        <span className="meta">{deleting ? 'delete?' : o.shape}</span>
+      </button>
+    );
+  };
+  const seenGroups = new Set<string>();
   return (
     <section className="panel grow">
       <h2>
         Objects <span className="count">{objects.length}</span>
+        <button
+          className="icon-btn" disabled={selected.size < 2} aria-label="Group the selected objects"
+          title={selected.size < 2 ? 'Select two or more objects to group them (shift-click adds to the selection)' : 'Group the selected objects (Ctrl/Cmd+G)'}
+          onClick={() => setNaming('')}
+        >
+          <Group size={14} />
+        </button>
         <span className="menu-wrap" onClick={(e) => e.stopPropagation()}>
           <button className="icon-btn" aria-label="Add shape" title="Add shape" onClick={() => setMenu(!menu)}><Plus size={14} /></button>
           {menu && (
@@ -65,19 +100,37 @@ export function ObjectTree({ state, onAdd, onExample }: { state: SceneState; onA
             </div>
           </>
         )}
+        {naming !== null && (
+          <form className="group-form" onSubmit={makeGroup}>
+            <input autoFocus value={naming} onChange={(e) => setNaming(e.target.value)} placeholder={`Name for ${selected.size} objects`} aria-label="Group name" />
+            <button className="btn" type="submit">Group</button>
+            <button className="icon-btn" type="button" aria-label="Cancel grouping" onClick={() => setNaming(null)}><X size={13} /></button>
+          </form>
+        )}
         {objects.map((o) => {
-          const Icon = SHAPE_ICON[o.shape];
-          const deleting = deletingIds.has(o.id);
+          if (!o.group) return row(o, false);
+          if (seenGroups.has(o.group)) return null;
+          seenGroups.add(o.group);
+          const g = o.group;
+          const members = objects.filter((m) => m.group === g);
+          const open = !collapsed.has(g);
+          const whole = members.every((m) => selected.has(m.id));
           return (
-            <button
-              key={o.id}
-              className={`row${o.id === selectedId ? ' selected' : ''}${deleting ? ' deleting' : ''}`}
-              onClick={() => api.select(o.id)}
-            >
-              <Icon size={14} style={{ color: o.color }} />
-              <span className="name">{o.name}</span>
-              <span className="meta">{deleting ? 'delete?' : o.group ? `${o.group} · ${o.shape}` : o.shape}</span>
-            </button>
+            <div className="group" key={`group:${g}`}>
+              <div className={`row group-row${whole ? ' selected' : ''}`}>
+                <button className="icon-btn" type="button" aria-label={`${open ? 'Collapse' : 'Expand'} ${g}`} aria-expanded={open} onClick={() => toggle(g)}>
+                  {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                </button>
+                <button className="group-name" type="button" onClick={(e) => pick(e, g)} title="Select the whole group">
+                  <Folder size={14} /> <span className="name">{g}</span>
+                </button>
+                <span className="meta">{members.length} part{members.length === 1 ? '' : 's'}</span>
+                <button className="icon-btn" type="button" aria-label={`Ungroup ${g}`} title="Ungroup: keep the parts where they are, remove the group" onClick={() => void api.command({ type: 'ungroup', target: g })}>
+                  <Ungroup size={13} />
+                </button>
+              </div>
+              {open && members.map((m) => row(m, true))}
+            </div>
           );
         })}
         {creating.map((g) => {
@@ -283,11 +336,76 @@ function Num({ label, value, proposed, suffix, onCommit, rev }: {
 
 export function Inspector({ state }: { state: SceneState }) {
   const o = state.objects.find((x) => x.id === state.selectedId);
+  const many = state.objects.filter((x) => (state.selectedIds ?? []).includes(x.id));
+  if (many.length > 1) {
+    return (
+      <section className="panel grow inspector">
+        <h2>Inspector</h2>
+        <SelectionSpecs selected={many} all={state.objects} />
+      </section>
+    );
+  }
   return (
     <section className="panel grow inspector">
       <h2>Inspector</h2>
       {!o ? <p className="empty">Select an object in the viewport or the object list to inspect and edit it.</p> : <ObjectSpecs o={o} pending={state.pending} rev={state.revision} />}
     </section>
+  );
+}
+
+/** Inspector for several selected objects: a whole group (rename, ungroup, duplicate, delete) or a loose selection (group). */
+function SelectionSpecs({ selected, all }: { selected: CadObject[]; all: CadObject[] }) {
+  const groups = [...new Set(selected.map((o) => o.group))];
+  const group = groups.length === 1 && groups[0] && all.filter((o) => o.group === groups[0]).length === selected.length ? groups[0] : null;
+  const [name, setName] = useState(group ?? '');
+  useEffect(() => setName(group ?? ''), [group]);
+  const min = { x: Infinity, y: Infinity, z: Infinity };
+  const max = { x: -Infinity, y: -Infinity, z: -Infinity };
+  for (const o of selected) {
+    const h = aabbHalf(o);
+    for (const k of ['x', 'y', 'z'] as const) { min[k] = Math.min(min[k], o.position[k] - h[k]); max[k] = Math.max(max[k], o.position[k] + h[k]); }
+  }
+  const send = (command: Command) => void api.command(command);
+  return (
+    <div className="specs">
+      <div className="spec-head">
+        <Folder size={16} />
+        {group ? (
+          <input
+            className="name-input" value={name} aria-label="Group name" onChange={(e) => setName(e.target.value)}
+            onBlur={() => (name.trim() && name !== group ? send({ type: 'rename', target: group, name }) : setName(group))}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          />
+        ) : <strong className="name-input">{selected.length} objects selected</strong>}
+        <span className="meta">{group ? 'group' : 'selection'}</span>
+      </div>
+      <h3>Contents</h3>
+      <p className="muted">{selected.map((o) => o.name).join(', ')}</p>
+      <h3>Calculated</h3>
+      <dl>
+        <dt>Parts</dt><dd>{selected.length}</dd>
+        <dt>Overall size</dt><dd>{fmt(max.x - min.x)} × {fmt(max.y - min.y)} × {fmt(max.z - min.z)} mm</dd>
+        <dt>Centre</dt><dd>X {fmt((min.x + max.x) / 2)}, Y {fmt((min.y + max.y) / 2)}, Z {fmt((min.z + max.z) / 2)} mm</dd>
+      </dl>
+      {group ? (
+        <>
+          <div className="actions">
+            <button className="btn" onClick={() => send({ type: 'ungroup', target: group })}><Ungroup size={13} /> Ungroup</button>
+            <button className="btn" onClick={() => send({ type: 'duplicate', target: group })}><Copy size={13} /> Duplicate</button>
+            <button className="btn danger" onClick={() => send({ type: 'delete', target: group })}><Trash2 size={13} /> Delete</button>
+          </div>
+          <p className="muted">Moving, turning or resizing “{group}” changes every part together: try “move {group} to x 200”, “rotate {group} 90 degrees about y” or “make {group} 20% bigger”. Click a part in the list to edit it alone.</p>
+        </>
+      ) : (
+        <>
+          <form className="group-form" onSubmit={(e) => { e.preventDefault(); send({ type: 'group', name: name.trim() || undefined }); }}>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Group name" aria-label="Group name" />
+            <button className="btn" type="submit"><Group size={13} /> Group</button>
+          </form>
+          <p className="muted">Grouping keeps every object where it is and lets you move, turn, resize, duplicate or delete them together. It can be undone, and ungrouped at any time.</p>
+        </>
+      )}
+    </div>
   );
 }
 
