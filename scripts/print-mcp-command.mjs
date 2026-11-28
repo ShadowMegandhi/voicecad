@@ -1,8 +1,10 @@
-// Prints the exact launch command to paste into VoiceOS → Settings → Integrations → Custom Integrations.
-// Absolute paths are used so it works no matter which folder or PATH VoiceOS launches it with.
+// Prints the line to paste into VoiceOS (App Store → "Build anything" box).
+// VoiceOS only connects a pasted command directly if it starts with a bare `node`, so this uses
+// `node` plus the absolute path to this copy's launcher (forward slashes work on Windows too).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const launcher = path.join(root, 'mcp', 'voicecad.mjs').split(path.sep).join('/');
 const q = (s) => (/\s/.test(s) ? `"${s}"` : s);
-console.log([process.execPath, path.join(root, 'node_modules/tsx/dist/cli.mjs'), path.join(root, 'mcp/server.ts')].map(q).join(' '));
+console.log(`node ${q(launcher)}`);
