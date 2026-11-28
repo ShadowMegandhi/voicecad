@@ -160,6 +160,9 @@ def build_mesh(mesh, data):
     mesh.update()
 
 
+VERTEX_COLOR_LAYER = "VoiceCAD Colour"
+
+
 class Imports:
     """Meshes of imported models (STL/OBJ/GLB/PLY files added on the website), by mesh id."""
     cache = {}  # mesh id -> (positions, indices): unit box centred on the origin, VoiceCAD axes (Y up)
@@ -186,7 +189,10 @@ def fetch_import(mesh_id, timeout=20.0):
         indices.frombytes(base64.b64decode(wire["indices"]))
         if indices.itemsize != 4 or len(positions) % 3 or len(indices) % 3 or (indices and max(indices) >= len(positions) // 3):
             raise ValueError("bad mesh")
-        Imports.cache[mesh_id] = (positions, indices)
+        colors = base64.b64decode(wire["colors"]) if wire.get("colors") else None
+        if colors is not None and len(colors) != len(positions):  # 3 bytes per vertex, like 3 floats per vertex
+            colors = None
+        Imports.cache[mesh_id] = (positions, indices, colors)
         Imports.failed.discard(mesh_id)
         return True
     except (urllib.error.URLError, OSError, ValueError, KeyError):
@@ -214,11 +220,19 @@ def build_import_mesh(mesh, data):
         bm.to_mesh(mesh)
         bm.free()
     else:
-        positions, indices = loaded
+        positions, indices, colors = loaded
         # VoiceCAD (x, y, z), Y up  ->  Blender (x, -z, y), Z up. A pure rotation, so triangle winding is kept.
         verts = [(positions[i] * w, -positions[i + 2] * dp, positions[i + 1] * h) for i in range(0, len(positions), 3)]
         faces = [(indices[i], indices[i + 1], indices[i + 2]) for i in range(0, len(indices), 3)]
         mesh.from_pydata(verts, [], faces)
+        if colors:
+            layer = mesh.color_attributes.get(VERTEX_COLOR_LAYER) or mesh.color_attributes.new(VERTEX_COLOR_LAYER, "BYTE_COLOR", "POINT")
+            flat = []
+            for i in range(0, len(colors), 3):  # sRGB bytes -> linear floats, RGBA per vertex
+                flat += [srgb_to_linear(colors[i] / 255), srgb_to_linear(colors[i + 1] / 255), srgb_to_linear(colors[i + 2] / 255), 1.0]
+            layer.data.foreach_set("color", flat)
+            for poly in mesh.polygons:
+                poly.use_smooth = True
     mesh.update()
 
 
@@ -284,18 +298,16 @@ def add_holes(col, obj, data):
 
 
 def set_color(obj, hex_color, override=None):
-    if override is None:
-        h = hex_color.lstrip("#")
-        rgba = tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)) + (1.0,)
-    else:
-        rgba = override
+    # VoiceCAD colours are sRGB hex; Blender wants linear values (without this, colours look washed out).
+    rgba = hex_to_linear(hex_color) if override is None else override
     name = "VoiceCAD %s" % obj["voicecad_id"]
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     mat.diffuse_color = rgba
-    if mat.node_tree is not None:
-        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    nt = _node_tree(mat)
+    if nt is not None:
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if bsdf is not None:
-            bsdf.inputs["Base Color"].default_value = rgba
+            _set_input(bsdf, rgba, "Base Color")
     if not obj.data.materials:
         obj.data.materials.append(mat)
     else:
@@ -314,7 +326,8 @@ MATERIAL_PRESETS = {
     "rubber": {"color": "#2b2d31", "roughness": 0.95},
     "concrete": {"color": "#9a9a96", "roughness": 0.9, "bump": True},
 }
-PRESET_VERSION = 1  # bump to rebuild preset materials saved in older .blend files
+DEFAULT_OBJECT_COLOR = "#8fa3bf"  # VoiceCAD's "no colour chosen"; a material keeps its natural colour then
+PRESET_VERSION = 2  # bump to rebuild preset materials saved in older .blend files
 MAX_BEVEL_MODIFIER_MM = 1000.0
 MAX_SMOOTH_LEVEL = 3
 
@@ -353,10 +366,13 @@ def _node_tree(mat):
     return mat.node_tree
 
 
-def preset_material(name):
-    """The shared material datablock for a preset, e.g. "VoiceCAD Wood" (built once, then reused)."""
+def preset_material(name, tint=None):
+    """The shared material for a preset, e.g. "VoiceCAD Wood" - or "VoiceCAD Wood #b01818" when the object has
+    its own colour (tint, sRGB hex), so a red metal part is red metal rather than plain grey metal."""
     preset = MATERIAL_PRESETS[name]
-    title = "VoiceCAD %s" % name.capitalize()
+    if tint:
+        preset = dict(preset, color=tint)
+    title = "VoiceCAD %s" % name.capitalize() + (" %s" % tint if tint else "")
     mat = bpy.data.materials.get(title)
     if mat is not None and mat.get("voicecad_preset") == PRESET_VERSION and mat.node_tree is not None:
         return mat
@@ -407,6 +423,33 @@ def preset_material(name):
         if height is not None and normal is not None:
             nt.links.new(noise.outputs["Fac"], height)
             nt.links.new(bump.outputs["Normal"], normal)
+    mat["voicecad_preset"] = PRESET_VERSION
+    return mat
+
+
+def vertex_color_material():
+    """Material that shows a mesh's own per-vertex colours (blended models keep each part's colour this way)."""
+    title = "VoiceCAD Vertex Colours"
+    mat = bpy.data.materials.get(title)
+    if mat is not None and mat.get("voicecad_preset") == PRESET_VERSION and mat.node_tree is not None:
+        return mat
+    mat = mat or bpy.data.materials.new(title)
+    mat.diffuse_color = (0.8, 0.8, 0.8, 1.0)
+    nt = _node_tree(mat)
+    if nt is None:
+        return mat
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (400, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    _set_input(bsdf, 0.5, "Roughness")
+    attr = nt.nodes.new("ShaderNodeVertexColor")
+    attr.location = (-300, 0)
+    attr.layer_name = VERTEX_COLOR_LAYER
+    base = _socket(bsdf, "Base Color")
+    if base is not None:
+        nt.links.new(attr.outputs["Color"], base)
     mat["voicecad_preset"] = PRESET_VERSION
     return mat
 
@@ -493,7 +536,10 @@ def sync_object(col, existing, data, preview=False):
     elif data.get("pendingDelete"):
         set_color(obj, data["color"], RED)
     elif data.get("material") in MATERIAL_PRESETS:
-        assign_material(obj, preset_material(data["material"]))
+        own = (data.get("color") or "").lower()
+        assign_material(obj, preset_material(data["material"], own if own and own != DEFAULT_OBJECT_COLOR else None))
+    elif data["shape"] == "import" and (Imports.cache.get(data.get("meshId")) or (None, None, None))[2]:
+        assign_material(obj, vertex_color_material())  # a blended / painted model keeps its per-area colours
     else:
         set_color(obj, data["color"])
     return obj
@@ -580,7 +626,24 @@ def effective_url(scene_value):
     return url or DEFAULT_URL
 
 
+def show_materials_in_viewports():
+    """Blender's default "Solid" view shows flat colours only. Switch 3D views to Material Preview so wood grain,
+    metal, glass and painted colours are visible. Done once per connection; the user can switch back freely."""
+    switched = 0
+    wm = bpy.context.window_manager
+    for window in (wm.windows if wm else []):
+        for area in window.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            for space in area.spaces:
+                if space.type == "VIEW_3D" and space.shading.type == "SOLID":
+                    space.shading.type = "MATERIAL"
+                    switched += 1
+    return switched
+
+
 class Link:
+    viewport_done = False  # True once this connection has switched the 3D views to Material Preview
     url = DEFAULT_URL  # None while waiting (auto mode) for the browser to open a project
     following = False  # True when started automatically / with a link code: follow the browser's open project
     last_follow = 0.0
@@ -1115,6 +1178,9 @@ def _apply_timer():
                 if bpy.context.scene.voicecad_url != Link.url:
                     bpy.context.scene.voicecad_url = Link.url
             apply_scene(payload)
+            if not Link.viewport_done and (payload.get("objects") or payload.get("previews")):
+                Link.viewport_done = True
+                show_materials_in_viewports()
             Link.applied_revision = payload["revision"]
             Link.status = "Connected — in sync (revision %d)" % payload["revision"]
         except Exception as exc:  # keep the link alive and show the problem in the panel
@@ -1135,6 +1201,7 @@ def start(url, follow=None):
     """Start mirroring. url=None waits for the paired browser to open a project (auto mode)."""
     stop()
     Link.following = bool(LINK_CODE and site_root()) if follow is None else follow
+    Link.viewport_done = False
     Link.last_follow = 0.0
     Link.units_url = None
     Link.url = url

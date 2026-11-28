@@ -79,6 +79,8 @@ const DesignSchema = z.object({
     rotation_y: z.number(),
     rotation_z: z.number(),
     color: z.string().nullable().describe('#rrggbb. With a reference picture: REQUIRED for every part — the colour of that area in the picture. Without a picture: the natural colour of the part if the user named one or it matters, else null.'),
+    material: z.enum(['plastic', 'metal', 'wood', 'glass', 'rubber', 'concrete']).nullable().optional()
+      .describe('What the part is made of, when that is clear from the request, the picture or common sense (a desk top is wood, a chair leg metal, a window glass, a tyre rubber). Blender renders it with a real textured material. null when unknown, and for costumes, skin or fabric. Still give the colour: the material keeps it.'),
   })),
   overall: z.object({ width: num, height: num, depth: num })
     .describe('Overall sizes the USER explicitly stated, converted to mm. null for any they did not state.'),
@@ -172,6 +174,7 @@ export function toCommand(d: Design): Command {
       x: p.x, y: p.y, z: p.z,
       rotation: { x: p.rotation_x, y: p.rotation_y, z: p.rotation_z },
       color: p.color ?? undefined,
+      material: p.material ?? undefined,
     })),
     overall: { width: opt(d.overall.width), height: opt(d.overall.height), depth: opt(d.overall.depth) },
     // Lead with what Claude saw in the picture, so the user can tell at a glance whether it read it correctly.

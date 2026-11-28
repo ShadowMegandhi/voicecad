@@ -759,7 +759,8 @@ export class SceneStore {
             };
             const position = { x: coord(p.x, 'X', 0), y: 0, z: coord(p.z, 'Z', 0) };
             position.y = coord(p.y, 'Y', aabbHalf({ shape, dimensions, rotation }).y);
-            return { name: label, shape, dimensions, position, rotation, color, holes: [] };
+            const material = typeof p.material === 'string' && MATERIALS.includes(p.material.toLowerCase() as MaterialName) ? p.material.toLowerCase() as MaterialName : undefined;
+            return { name: label, shape, dimensions, position, rotation, color, holes: [], ...(material ? { material } : {}) };
           } catch (e) {
             if (e instanceof CadError || e instanceof UnitError) throw new CadError(`Part "${label}": ${e.message}`);
             throw e;

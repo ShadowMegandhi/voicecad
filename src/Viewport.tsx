@@ -11,6 +11,7 @@ import { decodeMesh, getImportedMesh, registerImportedMesh } from '../shared/imp
 import type { CadObject, SceneState } from '../shared/types';
 import { fmt } from '../shared/units';
 import { MATERIAL_LOOK, needsBlenderMesh } from '../shared/finish';
+import { DEFAULT_COLOR } from '../shared/colors';
 import { API_BASE, api, apiUrl } from './api';
 
 const DEG = Math.PI / 180;
@@ -170,7 +171,7 @@ function Solid({ o, selected, deleting, inert, blenderKey }: { o: CadObject; sel
         <meshStandardMaterial
           key={painted ? 'painted' : 'plain'}
           vertexColors={painted && !deleting}
-          color={deleting ? RED : painted ? '#ffffff' : look?.color ?? o.color}
+          color={deleting ? RED : painted ? '#ffffff' : look && o.color.toLowerCase() === DEFAULT_COLOR ? look.color : o.color}
           emissive={deleting ? RED : '#000000'}
           emissiveIntensity={deleting ? 0.45 : 0}
           roughness={look?.roughness ?? 0.48}
