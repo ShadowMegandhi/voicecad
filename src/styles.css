@@ -322,7 +322,17 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .dialog { width: 340px; padding: 16px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55); }
 .dialog h2 { margin: 0 0 6px; font-size: var(--fs-lg); font-weight: 600; text-transform: capitalize; }
 .dialog .actions { margin-top: 6px; }
-.dialog.library { width: min(860px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 32px)); padding: 0; gap: 0; overflow: hidden; }
+.describe { display: flex; flex-direction: column; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.describe > label { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.describe > label svg { color: var(--muted); }
+.describe-row { display: flex; gap: 6px; }
+.describe-row input { flex: 1; min-width: 0; height: var(--ctl); padding: 0 10px; background: var(--inset); border: 1px solid var(--line); border-radius: var(--r-sm); outline: none; }
+.describe-row input:focus { border-color: var(--select); }
+.describe-examples { display: flex; flex-wrap: wrap; gap: 6px; }
+.describe-examples .example { padding: 4px 8px; }
+.note { align-items: flex-start; }
+.note svg { margin-top: 3px; }
+.dialog.library { width: min(860px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 32px)); padding: 0; gap: 0; overflow: hidden; }
 .library-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .library-head h2 { margin: 0; text-transform: none; }
 .library-head .icon-btn { margin-left: auto; }

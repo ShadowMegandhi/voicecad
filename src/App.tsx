@@ -4,7 +4,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { exportStl } from '../shared/stl';
 import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
-import { api, download, useScene } from './api';
+import { api, apiUrl, download, useScene } from './api';
 import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
 import { ShapeLibrary } from './ShapeLibrary';
 import { Viewport, type ViewName, type ViewRequest } from './Viewport';
@@ -41,7 +41,7 @@ export default function App() {
 
   const slug = project.trim().replace(/[^\w-]+/g, '-').toLowerCase() || 'voicecad';
   const exportJson = async () => {
-    const data = await (await fetch('/api/export/json')).json();
+    const data = await (await fetch(apiUrl('/api/export/json'))).json();
     download(`${slug}.json`, JSON.stringify({ project, ...data }, null, 2), 'application/json');
     setMenu(null);
   };
@@ -154,7 +154,7 @@ export default function App() {
       </footer>
 
       {state.ai.busy && <div className="hud pending-hud ai-hud">Claude is drafting a design… nothing is applied until you confirm</div>}
-      {adding && <ShapeLibrary initial={adding} onClose={() => setAdding(null)} />}
+      {adding && <ShapeLibrary initial={adding} ai={state.ai} onClose={() => setAdding(null)} />}
 
       <div className="toasts">
         {toasts.map((t) => (
@@ -230,7 +230,7 @@ function IntegrationStatus({ mcp, blender, ai, revision, live }: { mcp: McpStatu
       </span>
       <span className="divider" />
       <span className={`dot ${ai.busy ? 'warn' : ai.enabled ? 'ok' : 'off'}`} />
-      <span title={ai.enabled ? `Free-form requests are drafted by ${ai.model} and always need confirmation` : 'Set ANTHROPIC_API_KEY and restart to enable'}>
+      <span title={ai.enabled ? `Free-form requests are drafted by ${ai.model} and always need confirmation` : 'Off: put OPENROUTER_API_KEY or ANTHROPIC_API_KEY in .env and restart to enable'}>
         {ai.busy ? <b>AI designing…</b> : ai.enabled ? 'AI designer on' : 'AI designer off'}
       </span>
       <span className="divider" />

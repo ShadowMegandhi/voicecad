@@ -88,10 +88,22 @@ function extractDims(s: string): { dims: Lengths; error?: string } {
 
 const clean = (name: string) => name.replace(/^(the|a|an)\s+/, '').replace(/\s+(object|shape|part)$/, '').trim();
 
+/**
+ * "can you build me a desk" → "build me a desk"; "i'd like a desk" → "i want a desk".
+ * Courtesy words carry no modelling meaning, so they are dropped before any pattern is tried.
+ * (normalize() has already removed apostrophes and the trailing question mark.)
+ */
+export const stripPolite = (s: string) => s
+  .replace(/^(?:(?:hey|hi|ok|okay|please|can you|could you|would you|will you)\s+)+/, '')
+  .replace(/^(?:id|i would) like you to\s+/, '')
+  .replace(/^(?:id|i would) like\s+/, 'i want ')
+  .replace(/^please\s+/, '')
+  .replace(/\s+please$/, '');
+
 export function parseCommand(input: string, pending: PendingOperation | null): Parsed {
   // "hex prism" → "prism", "dome" → "hemisphere": multi-word shape names become registry keys.
   // Only in the shape slot of a create command — never inside an object's name or a target.
-  const n = normalize(input);
+  const n = stripPolite(normalize(input));
   const nameAt = n.search(/\s(?:named|called)\s/);
   const head = nameAt === -1 ? n : n.slice(0, nameAt);
   const s = /^(?:please )?(?:create|add|make|build|new|i want|i need|give me)\s/.test(n)

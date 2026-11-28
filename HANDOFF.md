@@ -58,6 +58,18 @@ PrecisionGuard, undo and export need no new code paths. Missing dimensions are r
 Blender (`blender/voicecad_bridge.py`): add bmesh builders where they map directly; anything without a
 builder must be skipped by the bridge (not crash the sync) and labelled "not mirrored in Blender" in the app.
 
+## Plain-language requests (added ~1:20 pm, builds on Megh's AI designer)
+
+- Courtesy words are dropped before parsing: "can you / could you / please / I'd like" (`stripPolite` in `server/parser.ts`).
+- Typed "build me a desk" with sizes left out (`/api/text` in `server/app.ts`): AI designer on → goes to the
+  designer; off → the desk/table template with typical sizes, each **listed as an assumption** in the proposal.
+  The store rule is unchanged: `create_table` over MCP and direct commands still reject missing sizes.
+- The AI designer's part shapes come from `shared/shapes.ts`, so drafts can use cones, capsules, prisms, etc.
+- Shape library has a "What would you like to build?" box; it reports the designer's real on/off state.
+- To turn the designer on: put `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in `.env` (see `.env.example`), restart.
+  The live model call has NOT been exercised on this branch — only the stand-in used by the tests.
+- Not built: changing a finished design as a whole ("make the desk wider"). Edit its parts in the inspector.
+
 ## If there is time left before the freeze (in this order)
 
 1. Run Blender with the add-on and `scripts/verify-blender-bridge.py`: the cone, pyramid, wedge and

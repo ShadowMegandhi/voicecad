@@ -8,8 +8,12 @@ export interface Toast {
   message: string;
 }
 
+// On the hosted site every scene lives at /s/<id>, and its API at /s/<id>/api/…; locally this is "".
+export const API_BASE = window.location.pathname.match(/^\/s\/[a-z0-9]+/)?.[0] ?? '';
+export const apiUrl = (path: string) => API_BASE + path;
+
 async function post(path: string, body: unknown = {}): Promise<CommandResult> {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -43,7 +47,7 @@ export function useScene() {
   };
 
   useEffect(() => {
-    const es = new EventSource('/api/events');
+    const es = new EventSource(apiUrl('/api/events'));
     es.onopen = () => setLive(true);
     es.onerror = () => setLive(false);
     es.onmessage = (ev) => {

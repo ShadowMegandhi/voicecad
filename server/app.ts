@@ -3,12 +3,21 @@ import express, { type Request } from 'express';
 import type { Command, CommandMeta, CommandResult, CommandSource } from '../shared/types';
 import { SHAPES } from '../shared/types';
 import { AI_MODEL, type Complete, aiConfigured, claudeComplete, design } from './designer';
-import { parseCommand } from './parser';
+import { toMm } from '../shared/units';
+import { normalize, parseCommand, stripPolite } from './parser';
 import { SceneStore, type StoreEvent } from './store';
 
 const SOURCES: CommandSource[] = ['mcp', 'text', 'manual'];
 
-export function createApp(store = new SceneStore(), opts: { complete?: Complete } = {}) {
+/** Typical overall sizes (mm) offered — as listed assumptions — when a typed desk/table request omits them. */
+const TYPICAL = {
+  desk: { width: 1200, height: 750, depth: 600 },
+  table: { width: 1600, height: 750, depth: 900 },
+} as const;
+/** A millimetre value expressed in the command's own unit, so it converts back to exactly that many mm. */
+const fromMm = (mm: number, unit: string | undefined) => mm / toMm(1, unit);
+
+export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean } = {}) {
   const app = express();
   // The AI designer is on only when a model backend is available (an API key, or one injected by tests).
   const complete = opts.complete ?? (aiConfigured() ? claudeComplete() : null);
@@ -17,7 +26,8 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete 
   /** Ask Claude to draft a multi-part design, then put it through the normal proposal pipeline. */
   const designWithAi = async (text: string, meta: CommandMeta): Promise<CommandResult> => {
     if (!complete) {
-      return store.reject(meta, text, 'The AI designer is off. Set ANTHROPIC_API_KEY and restart VoiceCAD, or describe the parts yourself.');
+      return store.reject(meta, text, 'The AI designer is off, so only desks, tables and the built-in shapes can be made from a description. '
+        + 'To turn it on, put OPENROUTER_API_KEY or ANTHROPIC_API_KEY in the .env file and restart VoiceCAD.');
     }
     store.setAi({ busy: true });
     try {
@@ -92,10 +102,27 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete 
       && !SHAPES.includes(String(parsed.command.shape).toLowerCase() as (typeof SHAPES)[number]);
     // "make me a tall lamp ..." can also parse as an edit of an object that does not exist.
     const noSuchObject = parsed.kind === 'command' && parsed.command.type === 'modify'
-      && /^(please )?(create|make|build|design|add|i want|i need|give me)\b/i.test(text)
+      && /^(please )?(create|make|build|design|add|i want|i need|give me)\b/i.test(stripPolite(normalize(text)))
       && /^(No object named|The scene is empty)/.test(store.check(parsed.command) ?? '');
     if (complete && text && ((parsed.kind === 'error' && parsed.unknown) || unknownShape || noSuchObject)) {
       return send(res, await designWithAi(text, meta));
+    }
+    // "build me a desk" with sizes left out. The store itself never guesses a size (create_table over MCP
+    // and direct commands are still rejected). For a typed, conversational request we either hand the whole
+    // thing to the AI designer, or — when it is off — fill the missing overall sizes with typical ones and
+    // list every one as an assumption in the proposal, where the user sees it before anything is built.
+    if (parsed.kind === 'command' && parsed.command.type === 'table') {
+      const c = parsed.command;
+      const missing = (['width', 'height', 'depth'] as const).filter((k) => c[k] === undefined || c[k] === null);
+      if (missing.length === 3 && complete) return send(res, await designWithAi(text, meta));
+      if (missing.length && c.radius === undefined && c.diameter === undefined) {
+        const kind = String(c.kind).toLowerCase() === 'desk' ? 'desk' : 'table';
+        const fill = Object.fromEntries(missing.map((k) => [k, fromMm(TYPICAL[kind][k], c.unit)]));
+        parsed.command = {
+          ...c, ...fill,
+          assumptions: missing.map((k) => `overall ${k} ${TYPICAL[kind][k]} mm — a typical ${kind} size, because you did not state one`),
+        };
+      }
     }
     switch (parsed.kind) {
       case 'confirm': return send(res, store.confirm(meta));
@@ -151,8 +178,11 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete 
     res.json({ ok: true });
   });
 
-  const timer = setInterval(() => store.tick(), 2000);
-  timer.unref();
+  // Hosted mode builds one short-lived app per request, so it skips the background status timer.
+  if (opts.tick !== false) {
+    const timer = setInterval(() => store.tick(), 2000);
+    timer.unref();
+  }
 
   return { app, store };
 }

@@ -60,6 +60,20 @@ export class SceneStore {
   private ai = { enabled: false, model: null as string | null, busy: false };
   private listeners = new Set<(e: StoreEvent) => void>();
 
+  // ---------- persistence (hosted mode, see server/hosted.ts) ----------
+
+  /** The whole scene as JSON: objects, pending proposal, undo/redo, history, link status. */
+  serialize(): string {
+    const { listeners: _listeners, ai: _ai, ...data } = this as unknown as Record<string, unknown>;
+    return JSON.stringify(data);
+  }
+
+  /** Restore a scene saved with serialize(). */
+  load(json: string): this {
+    Object.assign(this, JSON.parse(json) as Record<string, unknown>);
+    return this;
+  }
+
   // ---------- subscriptions ----------
 
   subscribe(fn: (e: StoreEvent) => void): () => void {
@@ -434,7 +448,8 @@ export class SceneStore {
       case 'table': {
         const kindWord = String(cmd.kind ?? 'table').toLowerCase() === 'desk' ? 'desk' : 'table';
         const { width, height, depth } = this.resolveDims('box', cmd) as Required<Pick<Dimensions, 'width' | 'height' | 'depth'>>;
-        const assumptions: string[] = [];
+        // Assumptions made upstream (e.g. typical overall sizes for a typed request with none) are shown first.
+        const assumptions: string[] = (cmd.assumptions ?? []).filter((a) => typeof a === 'string' && a.trim()).map((a) => a.trim().slice(0, 200));
         const optional = (v: number | undefined, label: string, fallback: number, note: string) => {
           if (v === undefined || v === null) {
             assumptions.push(`${note} ${fmtMm(fallback)}`);
@@ -473,7 +488,7 @@ export class SceneStore {
           const label = p.name?.trim() || `part ${i + 1}`;
           try {
             const shape = String(p.shape ?? '').trim().toLowerCase() as Shape;
-            if (!SHAPES.includes(shape)) throw new CadError(`Unsupported shape "${p.shape}". Supported shapes: box, cylinder, sphere, monkey.`);
+            if (!SHAPES.includes(shape)) throw new CadError(`Unsupported shape "${p.shape}". Supported shapes: ${SHAPES.join(', ')}.`);
             const dimensions = this.resolveDims(shape, { ...p, unit: cmd.unit });
             const color = p.color === undefined ? DEFAULT_COLOR : parseColor(p.color);
             if (!color) throw new CadError(`Unsupported colour "${p.color}".`);

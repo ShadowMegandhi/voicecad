@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "VoiceCAD \u2014 voice-controlled parametric CAD with PrecisionGuard verification, driven by VoiceOS over MCP.",
+  "description": "VoiceCAD — voice-controlled parametric CAD with PrecisionGuard verification, driven by VoiceOS over MCP.",
   "scripts": {
     "dev": "tsx --env-file-if-exists=.env server/index.ts",
     "build": "vite build",
@@ -34,6 +34,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

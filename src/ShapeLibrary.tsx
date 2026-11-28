@@ -1,12 +1,12 @@
 // Shape library: search, categories, a real preview per registered shape, and a parameter form generated
 // from the registry. Creating a shape sends one `create` command through the validated pipeline.
-import { AlertTriangle, Info, Search, X } from 'lucide-react';
+import { AlertTriangle, CornerDownLeft, Info, Search, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { DIM_KEYS } from '../shared/geometry';
 import { SHAPE_CATEGORIES, SHAPE_DEFS, SHAPES, type Shape, type ShapeCategory } from '../shared/shapes';
 import { makeGeometry } from '../shared/stl';
-import type { Dimensions } from '../shared/types';
+import type { Dimensions, SceneState } from '../shared/types';
 import { api } from './api';
 import { SHAPE_ICON } from './Panels';
 
@@ -63,7 +63,52 @@ function Thumb({ shape, size }: { shape: Shape; size: 'sm' | 'large' }) {
   return <span className={`thumb ${size}`}>{url ? <img src={url} alt="" /> : <Icon size={size === 'large' ? 48 : 28} />}</span>;
 }
 
-export function ShapeLibrary({ initial, onClose }: { initial: Shape; onClose: () => void }) {
+// Example requests. The first list needs the AI designer; the second works without it.
+const AI_EXAMPLES = ['a simple chair about 90 cm tall', 'a bookshelf 80 cm wide with four shelves', 'build me a desk'];
+const LOCAL_EXAMPLES = ['build me a desk', 'make a table 180 cm wide', 'create a cone 30 mm diameter and 40 mm tall'];
+
+/** "What would you like to build?" — sends plain words through the same typed-command pipeline as the dock. */
+function Describe({ ai, onClose }: { ai: SceneState['ai']; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api.text(text);
+      if (r.ok) onClose();
+      else setError((r.message ?? 'That request was rejected.').split(' Try:')[0]);
+    } catch {
+      setError('Could not reach the VoiceCAD backend.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="describe" onSubmit={submit}>
+      <label htmlFor="describe-input"><Sparkles size={14} /> What would you like to build?</label>
+      <div className="describe-row">
+        <input id="describe-input" value={text} onChange={(e) => setText(e.target.value)} placeholder="Describe it in plain words" spellCheck={false} />
+        <button className="btn" type="submit" disabled={busy || !text.trim()}><CornerDownLeft size={14} /> {busy ? 'Drafting…' : 'Propose'}</button>
+      </div>
+      <div className="describe-examples">
+        {(ai.enabled ? AI_EXAMPLES : LOCAL_EXAMPLES).map((ex) => <button key={ex} type="button" className="example" onClick={() => setText(ex)}>{ex}</button>)}
+      </div>
+      <p className="muted note">
+        <Info size={12} />
+        {ai.enabled
+          ? `AI designer on (${ai.model}). It drafts a multi-part design; every size it assumed is listed and nothing is built until you confirm.`
+          : 'AI designer off: desks, tables and the shapes below work from a description. For anything else, put OPENROUTER_API_KEY or ANTHROPIC_API_KEY in .env and restart.'}
+      </p>
+      {error && <p className="form-error" role="alert"><AlertTriangle size={13} /> {error}</p>}
+    </form>
+  );
+}
+
+export function ShapeLibrary({ initial, ai, onClose }: { initial: Shape; ai: SceneState['ai']; onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<ShapeCategory | 'All'>('All');
   const [shape, setShape] = useState<Shape>(initial);
@@ -115,6 +160,7 @@ export function ShapeLibrary({ initial, onClose }: { initial: Shape; onClose: ()
 
         <div className="library-body">
           <section className="library-browse">
+            <Describe ai={ai} onClose={onClose} />
             <label className="search">
               <Search size={14} />
               <input ref={search} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search shapes" aria-label="Search shapes" />
