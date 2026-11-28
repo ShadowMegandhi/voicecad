@@ -1,0 +1,190 @@
+// Hosted (Vercel) entry point. Serverless instances come and go, so nothing can live in memory:
+// every scene is a session id (from the /s/<id> URL) whose SceneStore is saved as JSON in Redis.
+// Each request loads the scene, runs the normal Express app on it, and saves it back if it changed.
+// A per-session lock keeps two requests (e.g. a Blender poll and a "confirm") from overwriting each other.
+// Local `npm run dev` does not use this file.
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { createApp } from './app';
+import { SceneStore, type StoreEvent } from './store';
+
+const SESSION_RE = /^[a-z0-9]{6,32}$/;
+const SCENE_TTL_S = 60 * 60 * 24 * 14; // scenes expire after 14 days without changes
+const LOCK_MS = 30_000;
+const LOCK_WAIT_MS = 28_000;
+const EVENTS_POLL_MS = 700;
+const EVENTS_MAX_MS = 55_000; // close before the function limit; EventSource reconnects by itself
+
+// ---------- storage: Upstash Redis over REST when configured, else this instance's memory ----------
+
+interface Kv {
+  readonly persistent: boolean;
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, ttlS: number): Promise<void>;
+  setNx(key: string, value: string, ttlMs: number): Promise<boolean>;
+  del(key: string): Promise<void>;
+}
+
+function redisKv(url: string, token: string): Kv {
+  const call = async (...cmd: (string | number)[]) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(cmd),
+    });
+    const body = (await res.json()) as { result?: unknown; error?: string };
+    if (!res.ok || body.error) throw new Error(`Redis ${cmd[0]} failed: ${body.error ?? res.status}`);
+    return body.result;
+  };
+  return {
+    persistent: true,
+    get: async (k) => ((await call('GET', k)) as string | null) ?? null,
+    set: async (k, v, ttl) => { await call('SET', k, v, 'EX', ttl); },
+    setNx: async (k, v, ttl) => (await call('SET', k, v, 'NX', 'PX', ttl)) === 'OK',
+    del: async (k) => { await call('DEL', k); },
+  };
+}
+
+function memoryKv(): Kv {
+  const m = new Map<string, { v: string; until: number }>();
+  const live = (k: string) => {
+    const e = m.get(k);
+    if (e && e.until < Date.now()) m.delete(k);
+    return m.get(k) ?? null;
+  };
+  return {
+    persistent: false,
+    get: async (k) => live(k)?.v ?? null,
+    set: async (k, v, ttl) => { m.set(k, { v, until: Date.now() + ttl * 1000 }); },
+    setNx: async (k, v, ttl) => {
+      if (live(k)) return false;
+      m.set(k, { v, until: Date.now() + ttl });
+      return true;
+    },
+    del: async (k) => { m.delete(k); },
+  };
+}
+
+const REDIS_URL = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+const REDIS_TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+const kv: Kv = REDIS_URL && REDIS_TOKEN ? redisKv(REDIS_URL, REDIS_TOKEN) : memoryKv();
+if (!kv.persistent) console.warn('[voicecad] No Redis configured: scenes live in instance memory and can reset.');
+
+const sceneKey = (sid: string) => `voicecad:scene:${sid}`;
+const noticeKey = (sid: string) => `voicecad:notices:${sid}`;
+const NOTICE_TTL_S = 60;
+type SavedNotice = { at: number; n: StoreEvent };
+const lockKey = (sid: string) => `voicecad:lock:${sid}`;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function withLock<T>(sid: string, fn: () => Promise<T>): Promise<T> {
+  const token = randomBytes(8).toString('hex');
+  const start = Date.now();
+  while (!(await kv.setNx(lockKey(sid), token, LOCK_MS))) {
+    if (Date.now() - start > LOCK_WAIT_MS) throw new Error('This scene is busy. Try again in a moment.');
+    await sleep(80);
+  }
+  try {
+    return await fn();
+  } finally {
+    if ((await kv.get(lockKey(sid))) === token) await kv.del(lockKey(sid));
+  }
+}
+
+async function loadStore(sid: string): Promise<{ store: SceneStore; raw: string | null }> {
+  const raw = await kv.get(sceneKey(sid));
+  const store = new SceneStore();
+  if (raw) store.load(raw);
+  return { store, raw };
+}
+
+// ---------- request handling ----------
+
+const newSessionId = () => randomBytes(6).toString('hex');
+
+function json(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+/** Run the regular Express app on one loaded scene and wait until the response is finished. */
+function runApp(store: SceneStore, req: IncomingMessage, res: ServerResponse): Promise<StoreEvent[]> {
+  const { app } = createApp(store, { tick: false });
+  // Error/warning pop-ups normally travel over the live stream; collect them so streamEvents can deliver them.
+  const notices: StoreEvent[] = [];
+  const unsubscribe = store.subscribe((e) => { if (e.type === 'notice') notices.push(e); });
+  return new Promise((resolve) => {
+    const done = () => { unsubscribe(); resolve(notices); };
+    res.on('finish', done);
+    res.on('close', done);
+    app(req as never, res as never);
+  });
+}
+
+/** Server-sent events without shared memory: poll the saved scene and push it when it changes. */
+async function streamEvents(sid: string, req: IncomingMessage, res: ServerResponse) {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
+  let closed = false;
+  req.on('close', () => { closed = true; });
+  const aiState = new SceneStore();
+  createApp(aiState, { tick: false }); // sets the AI-designer status exactly as the API does
+  const ai = aiState.getState().ai;
+  let last: string | null | undefined;
+  let lastTick = 0;
+  const start = Date.now();
+  let noticesSeen = start; // only pop up notices raised after this stream opened
+  while (!closed && Date.now() - start < EVENTS_MAX_MS) {
+    const { store, raw } = await loadStore(sid);
+    for (const { at, n } of JSON.parse((await kv.get(noticeKey(sid))) ?? '[]') as SavedNotice[]) {
+      if (at <= noticesSeen) continue;
+      noticesSeen = at;
+      res.write(`data: ${JSON.stringify(n)}\n\n`);
+    }
+    // Status lights (VoiceOS / Blender "connected") age out over time, so re-send every few seconds.
+    if (raw !== last || Date.now() - lastTick > 3000) {
+      last = raw;
+      lastTick = Date.now();
+      res.write(`data: ${JSON.stringify({ type: 'state', state: { ...store.getState(), ai } })}\n\n`);
+    }
+    await sleep(EVENTS_POLL_MS);
+  }
+  res.end();
+}
+
+export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  try {
+    const url = new URL(req.url ?? '/', 'http://local');
+    // "/" → a brand-new scene. Share the /s/<id> link to work in the same scene together.
+    if (url.searchParams.has('__new')) {
+      res.writeHead(302, { Location: `/s/${newSessionId()}`, 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    const sid = url.searchParams.get('__sid') ?? '';
+    const path = url.searchParams.get('__path') ?? '';
+    if (!SESSION_RE.test(sid)) return json(res, 400, { ok: false, message: 'Open a scene link like /s/abc123.' });
+    url.searchParams.delete('__sid');
+    url.searchParams.delete('__path');
+    const query = url.searchParams.toString();
+    req.url = `/api/${path}${query ? `?${query}` : ''}`;
+
+    if (path === 'events') return await streamEvents(sid, req, res);
+
+    await withLock(sid, async () => {
+      const { store, raw } = await loadStore(sid);
+      const notices = await runApp(store, req, res);
+      const next = store.serialize();
+      if (next !== raw) await kv.set(sceneKey(sid), next, SCENE_TTL_S);
+      if (notices.length) {
+        // Keep a short rolling list (we hold the lock), so quick successive requests don't drop pop-ups.
+        const now = Date.now();
+        const prior = JSON.parse((await kv.get(noticeKey(sid))) ?? '[]') as SavedNotice[];
+        const list = [...prior.filter((p) => now - p.at < NOTICE_TTL_S * 1000), ...notices.map((n, i) => ({ at: now + i / 1000, n }))];
+        await kv.set(noticeKey(sid), JSON.stringify(list.slice(-20)), NOTICE_TTL_S);
+      }
+    });
+  } catch (e) {
+    console.error('[voicecad] hosted request failed', e);
+    if (!res.headersSent) json(res, 503, { ok: false, message: e instanceof Error ? e.message : 'Request failed' });
+    else res.end();
+  }
+}

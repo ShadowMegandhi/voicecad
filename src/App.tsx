@@ -6,7 +6,7 @@ import { DIM_KEYS } from '../shared/geometry';
 import { exportStl } from '../shared/stl';
 import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
 import { SHAPES } from '../shared/types';
-import { api, download, useScene } from './api';
+import { api, apiUrl, download, useScene } from './api';
 import { GuardPanel, History, Inspector, ObjectTree, SHAPE_ICON } from './Panels';
 import { Viewport, type ViewName, type ViewRequest } from './Viewport';
 
@@ -39,7 +39,7 @@ export default function App() {
 
   const slug = project.trim().replace(/[^\w-]+/g, '-').toLowerCase() || 'voicecad';
   const exportJson = async () => {
-    const data = await (await fetch('/api/export/json')).json();
+    const data = await (await fetch(apiUrl('/api/export/json'))).json();
     download(`${slug}.json`, JSON.stringify({ project, ...data }, null, 2), 'application/json');
     setMenu(null);
   };

@@ -1,0 +1,35 @@
+# Deploys https://voicecad.vercel.app on every push to main (and on demand from the Actions tab).
+# Uses the Vercel CLI with a token, so it works no matter which teammate pushed.
+# One-time setup: add a repo secret named VERCEL_TOKEN (create one at https://vercel.com/account/tokens).
+name: Deploy to Vercel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: vercel-production
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: team_tTf2crYV3Fk5qy5mhohmnVdL
+      VERCEL_PROJECT_ID: prj_jjrCgzb57iV28qwOAvNgnajYRUv7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Skip deploy (VERCEL_TOKEN secret not set yet)
+        if: env.VERCEL_TOKEN == ''
+        run: echo "::warning::Add the VERCEL_TOKEN repo secret to enable automatic deploys."
+      - name: Deploy to production
+        if: env.VERCEL_TOKEN != ''
+        run: npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN"

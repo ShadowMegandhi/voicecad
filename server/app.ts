@@ -8,7 +8,7 @@ import { SceneStore, type StoreEvent } from './store';
 
 const SOURCES: CommandSource[] = ['mcp', 'text', 'manual'];
 
-export function createApp(store = new SceneStore(), opts: { complete?: Complete } = {}) {
+export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean } = {}) {
   const app = express();
   // The AI designer is on only when a model backend is available (an API key, or one injected by tests).
   const complete = opts.complete ?? (aiConfigured() ? claudeComplete() : null);
@@ -151,8 +151,11 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete 
     res.json({ ok: true });
   });
 
-  const timer = setInterval(() => store.tick(), 2000);
-  timer.unref();
+  // Hosted mode builds one short-lived app per request, so it skips the background status timer.
+  if (opts.tick !== false) {
+    const timer = setInterval(() => store.tick(), 2000);
+    timer.unref();
+  }
 
   return { app, store };
 }

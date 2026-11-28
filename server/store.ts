@@ -59,6 +59,20 @@ export class SceneStore {
   private ai = { enabled: false, model: null as string | null, busy: false };
   private listeners = new Set<(e: StoreEvent) => void>();
 
+  // ---------- persistence (hosted mode, see server/hosted.ts) ----------
+
+  /** The whole scene as JSON: objects, pending proposal, undo/redo, history, link status. */
+  serialize(): string {
+    const { listeners: _listeners, ai: _ai, ...data } = this as unknown as Record<string, unknown>;
+    return JSON.stringify(data);
+  }
+
+  /** Restore a scene saved with serialize(). */
+  load(json: string): this {
+    Object.assign(this, JSON.parse(json) as Record<string, unknown>);
+    return this;
+  }
+
   // ---------- subscriptions ----------
 
   subscribe(fn: (e: StoreEvent) => void): () => void {

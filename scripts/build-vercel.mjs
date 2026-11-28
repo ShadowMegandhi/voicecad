@@ -1,0 +1,53 @@
+// Builds the hosted site in Vercel's Build Output API format (.vercel/output), which Vercel deploys as-is:
+//   static/                 the Vite web app (dist/)
+//   functions/api.func/     server/hosted.ts bundled into one file (Express + scene engine + AI designer)
+//   config.json             routes: "/" → new scene, /s/<id> → app, /s/<id>/api/* → the function
+// Run by Vercel on every push (vercel.json buildCommand). Locally: `npm run build:vercel`.
+import { build } from 'esbuild';
+import { execSync } from 'node:child_process';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const out = path.join(root, '.vercel', 'output');
+const fn = path.join(out, 'functions', 'api.func');
+
+rmSync(out, { recursive: true, force: true });
+execSync('npx vite build', { cwd: root, stdio: 'inherit' });
+
+mkdirSync(fn, { recursive: true });
+cpSync(path.join(root, 'dist'), path.join(out, 'static'), { recursive: true });
+
+await build({
+  entryPoints: [path.join(root, 'server', 'hosted.ts')],
+  outfile: path.join(fn, 'index.mjs'),
+  bundle: true,
+  platform: 'node',
+  target: 'node22',
+  format: 'esm',
+  // Express and friends are CommonJS and call require() for Node built-ins.
+  banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+  logLevel: 'info',
+});
+
+writeFileSync(path.join(fn, '.vc-config.json'), JSON.stringify({
+  runtime: 'nodejs22.x',
+  handler: 'index.mjs',
+  launcherType: 'Nodejs',
+  shouldAddHelpers: false,
+  supportsResponseStreaming: true, // needed for the live event stream
+  maxDuration: 60,
+}, null, 2));
+
+writeFileSync(path.join(out, 'config.json'), JSON.stringify({
+  version: 3,
+  routes: [
+    { src: '^/s/([a-z0-9]+)/api/(.*)$', dest: '/api?__sid=$1&__path=$2' },
+    { src: '^/$', dest: '/api?__new=1' },
+    { handle: 'filesystem' },
+    { src: '^/s/[a-z0-9]+/?$', dest: '/index.html' },
+  ],
+}, null, 2));
+
+console.log('Vercel build output ready at .vercel/output');
