@@ -1,0 +1,40 @@
+{
+  "name": "voicecad",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VoiceCAD \u2014 voice-controlled parametric CAD with PrecisionGuard verification, driven by VoiceOS over MCP.",
+  "scripts": {
+    "dev": "tsx server/index.ts",
+    "build": "vite build",
+    "start": "tsx server/index.ts --prod",
+    "mcp": "tsx mcp/server.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "mcp:command": "node scripts/print-mcp-command.mjs",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "express": "^5.3.0",
+    "lucide-react": "^1.83.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

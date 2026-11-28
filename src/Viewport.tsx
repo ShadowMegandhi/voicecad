@@ -1,0 +1,231 @@
+// 3D viewport. Scene units are millimetres; Y is up. Renders committed objects from backend
+// state, plus the PrecisionGuard ghost preview for the pending operation.
+import { Edges, GizmoHelper, GizmoViewport, Grid, Html, Line, OrbitControls, Outlines } from '@react-three/drei';
+import { Canvas, useThree } from '@react-three/fiber';
+import { useEffect, useMemo } from 'react';
+import * as THREE from 'three';
+import { aabbHalf, extents } from '../shared/geometry';
+import { makeGeometry } from '../shared/stl';
+import type { CadObject, SceneState } from '../shared/types';
+import { fmt } from '../shared/units';
+import { api } from './api';
+
+const DEG = Math.PI / 180;
+const CYAN = '#22d3ee';
+const RED = '#f43f5e';
+
+export type ViewName = 'iso' | 'front' | 'top' | 'right';
+export interface ViewRequest {
+  name: ViewName;
+  nonce: number;
+}
+
+function useGeometry(o: CadObject) {
+  const key = `${o.shape}:${JSON.stringify(o.dimensions)}`;
+  // Geometry is regenerated from the exact parametric dimensions — meshes are never scaled.
+  const geometry = useMemo(() => makeGeometry(o), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return geometry;
+}
+
+function Placed({ o, children }: { o: CadObject; children: React.ReactNode }) {
+  return (
+    <group
+      position={[o.position.x, o.position.y, o.position.z]}
+      rotation={[o.rotation.x * DEG, o.rotation.y * DEG, o.rotation.z * DEG]}
+    >
+      {children}
+    </group>
+  );
+}
+
+function Solid({ o, selected, deleting }: { o: CadObject; selected: boolean; deleting: boolean }) {
+  const geometry = useGeometry(o);
+  return (
+    <Placed o={o}>
+      <mesh
+        geometry={geometry}
+        castShadow
+        receiveShadow
+        onClick={(e) => {
+          e.stopPropagation();
+          void api.select(o.id);
+        }}
+      >
+        <meshStandardMaterial
+          color={deleting ? RED : o.color}
+          emissive={deleting ? RED : selected ? CYAN : '#000000'}
+          emissiveIntensity={deleting ? 0.45 : selected ? 0.08 : 0}
+          roughness={0.55}
+          metalness={0.15}
+          transparent={deleting}
+          opacity={deleting ? 0.8 : 1}
+        />
+        <Edges threshold={20} color={deleting ? '#ffe4e6' : '#0b1220'} />
+        {(selected || deleting) && (
+          <Outlines thickness={0.9} color={deleting ? RED : CYAN} />
+        )}
+      </mesh>
+    </Placed>
+  );
+}
+
+function Ghost({ o }: { o: CadObject }) {
+  const geometry = useGeometry(o);
+  return (
+    <Placed o={o}>
+      <mesh geometry={geometry} renderOrder={2}>
+        <meshBasicMaterial color={CYAN} transparent opacity={0.22} depthWrite={false} side={THREE.DoubleSide} />
+        <Edges threshold={20} color={CYAN} />
+      </mesh>
+      {o.shape === 'sphere' && (
+        <mesh geometry={geometry} renderOrder={2}>
+          <meshBasicMaterial color={CYAN} wireframe transparent opacity={0.18} depthWrite={false} />
+        </mesh>
+      )}
+    </Placed>
+  );
+}
+
+type P3 = [number, number, number];
+
+/** CAD-style dimension lines in the object's local frame, so they follow its rotation. */
+function Dimensions({ o, pending }: { o: CadObject; pending: boolean }) {
+  const e = extents(o.shape, o.dimensions);
+  const [hx, hy, hz] = [e.x / 2, e.y / 2, e.z / 2];
+  const g = Math.max(4, Math.max(e.x, e.y, e.z) * 0.1) * (pending ? 2.1 : 1);
+  const color = pending ? CYAN : '#e2e8f0';
+  const d = o.dimensions;
+
+  // Each entry: dimension line from a to b, with extension lines back to the object at a0/b0.
+  const dims: { key: string; label: string; a: P3; b: P3; a0: P3; b0: P3 }[] = [];
+  if (o.shape === 'box') {
+    dims.push(
+      { key: 'w', label: `W ${fmt(d.width!)}`, a: [-hx, -hy, hz + g], b: [hx, -hy, hz + g], a0: [-hx, -hy, hz], b0: [hx, -hy, hz] },
+      { key: 'd', label: `D ${fmt(d.depth!)}`, a: [hx + g, -hy, -hz], b: [hx + g, -hy, hz], a0: [hx, -hy, -hz], b0: [hx, -hy, hz] },
+      { key: 'h', label: `H ${fmt(d.height!)}`, a: [-hx - g, -hy, hz], b: [-hx - g, hy, hz], a0: [-hx, -hy, hz], b0: [-hx, hy, hz] },
+    );
+  } else if (o.shape === 'cylinder') {
+    dims.push(
+      { key: 'dia', label: `⌀ ${fmt(d.diameter!)}`, a: [-hx, hy + g, 0], b: [hx, hy + g, 0], a0: [-hx, hy, 0], b0: [hx, hy, 0] },
+      { key: 'h', label: `H ${fmt(d.height!)}`, a: [hx + g, -hy, 0], b: [hx + g, hy, 0], a0: [hx, -hy, 0], b0: [hx, hy, 0] },
+    );
+  } else {
+    dims.push({ key: 'dia', label: `⌀ ${fmt(d.diameter!)}`, a: [-hx, hy + g, 0], b: [hx, hy + g, 0], a0: [-hx, 0, 0], b0: [hx, 0, 0] });
+  }
+
+  return (
+    <Placed o={o}>
+      {dims.map(({ key, label, a, b, a0, b0 }) => (
+        <group key={key}>
+          <Line points={[a, b]} color={color} lineWidth={1.5} dashed={pending} dashSize={g * 0.25} gapSize={g * 0.15} depthTest={false} renderOrder={5} />
+          <Line points={[a0, a]} color={color} lineWidth={1} transparent opacity={0.55} depthTest={false} renderOrder={5} />
+          <Line points={[b0, b]} color={color} lineWidth={1} transparent opacity={0.55} depthTest={false} renderOrder={5} />
+          <Html
+            center
+            position={[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]}
+            zIndexRange={[20, 0]}
+            style={{ pointerEvents: 'none' }}
+          >
+            <div className={`dim-label${pending ? ' pending' : ''}`}>
+              {label} mm{pending && <em>pending</em>}
+            </div>
+          </Html>
+        </group>
+      ))}
+    </Placed>
+  );
+}
+
+function CameraRig({ request, objects }: { request: ViewRequest; objects: CadObject[] }) {
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update(): void } | null;
+
+  useEffect(() => {
+    if (!controls) return;
+    const box = new THREE.Box3();
+    for (const o of objects) {
+      const h = aabbHalf(o);
+      box.expandByPoint(new THREE.Vector3(o.position.x - h.x, o.position.y - h.y, o.position.z - h.z));
+      box.expandByPoint(new THREE.Vector3(o.position.x + h.x, o.position.y + h.y, o.position.z + h.z));
+    }
+    const centre = box.isEmpty() ? new THREE.Vector3(0, 10, 0) : box.getCenter(new THREE.Vector3());
+    const radius = box.isEmpty() ? 80 : Math.max(40, box.getSize(new THREE.Vector3()).length() / 2);
+    const distance = (radius / Math.sin((camera.fov * DEG) / 2)) * 1.15;
+    const dir = {
+      iso: new THREE.Vector3(1, 0.75, 1.15),
+      front: new THREE.Vector3(0, 0, 1),
+      top: new THREE.Vector3(0, 1, 0.0001),
+      right: new THREE.Vector3(1, 0, 0),
+    }[request.name].normalize();
+    camera.position.copy(centre).addScaledVector(dir, distance);
+    controls.target.copy(centre);
+    controls.update();
+    // Re-frame only when a view is requested, not on every scene change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, controls]);
+
+  return null;
+}
+
+export function Viewport({ state, showDims, view }: { state: SceneState; showDims: boolean; view: ViewRequest }) {
+  const { objects, pending, selectedId } = state;
+  const selected = objects.find((o) => o.id === selectedId);
+  const ghost = pending && pending.kind !== 'delete' ? pending.after : null;
+  const deletingAll = pending?.kind === 'reset';
+
+  return (
+    <Canvas
+      shadows
+      camera={{ position: [150, 110, 170], fov: 38, near: 1, far: 50000 }}
+      onPointerMissed={() => selectedId && void api.select(null)}
+    >
+      <color attach="background" args={['#0b1220']} />
+      <hemisphereLight args={['#dbeafe', '#0f172a', 0.9]} />
+      <directionalLight position={[220, 380, 260]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]}>
+        <orthographicCamera attach="shadow-camera" args={[-500, 500, 500, -500, 1, 2000]} />
+      </directionalLight>
+      <directionalLight position={[-200, 150, -250]} intensity={0.6} />
+
+      <Grid
+        position={[0, -0.02, 0]}
+        infiniteGrid
+        cellSize={10}
+        sectionSize={50}
+        cellThickness={0.6}
+        sectionThickness={1.1}
+        cellColor="#2b3d5f"
+        sectionColor="#44679e"
+        fadeDistance={1400}
+        fadeStrength={1.4}
+      />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]} receiveShadow>
+        <planeGeometry args={[4000, 4000]} />
+        <shadowMaterial transparent opacity={0.3} />
+      </mesh>
+      {/* World axes: X red, Y green, Z blue */}
+      <Line points={[[0, 0, 0], [70, 0, 0]]} color="#f87171" lineWidth={2} />
+      <Line points={[[0, 0, 0], [0, 70, 0]]} color="#4ade80" lineWidth={2} />
+      <Line points={[[0, 0, 0], [0, 0, 70]]} color="#60a5fa" lineWidth={2} />
+
+      {objects.map((o) => (
+        <Solid
+          key={o.id}
+          o={o}
+          selected={o.id === selectedId}
+          deleting={deletingAll || (pending?.kind === 'delete' && pending.targetId === o.id)}
+        />
+      ))}
+      {ghost && <Ghost o={ghost} />}
+
+      {showDims && selected && <Dimensions o={selected} pending={false} />}
+      {showDims && ghost && <Dimensions o={ghost} pending />}
+
+      <OrbitControls makeDefault target={[0, 10, 0]} enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI * 0.98} />
+      <CameraRig request={view} objects={ghost ? [...objects, ghost] : objects} />
+      <GizmoHelper alignment="bottom-right" margin={[72, 72]}>
+        <GizmoViewport axisColors={['#f87171', '#4ade80', '#60a5fa']} labelColor="#0b1220" />
+      </GizmoHelper>
+    </Canvas>
+  );
+}
