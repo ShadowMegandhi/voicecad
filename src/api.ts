@@ -36,6 +36,8 @@ export const api = {
   confirm: (operationId: string, revision: number) => post('/api/confirm', { operationId, revision, source: 'manual' }),
   cancel: (operationId: string) => post('/api/cancel', { operationId, source: 'manual' }),
   select: (target: string | null, add = false) => post('/api/select', { target, add }),
+  /** Replace (or, with add, extend) the selection with exactly these object ids — used by box selection. */
+  selectMany: (targets: string[], add = false) => post('/api/select', { target: null, targets, add }),
   undo: () => post('/api/undo', { source: 'manual' }),
   redo: () => post('/api/redo', { source: 'manual' }),
   setPrecision: (precision: boolean) => post('/api/mode', { precision }),

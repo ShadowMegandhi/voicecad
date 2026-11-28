@@ -950,6 +950,18 @@ export class SceneStore {
       }
 
       case 'delete': {
+        if (cmd.targets?.length) {
+          const picked = cmd.targets.flatMap((t) => this.groupMembers(t) ?? [this.resolve(t)]);
+          const parts = [...new Map(picked.map((o) => [o.id, o])).values()];
+          if (parts.length > 1) {
+            const op = this.makeOp('delete', meta, `Delete ${parts.length} objects`, `Delete ${parts.length} selected objects`,
+              null, null, [{ label: 'Objects', from: parts.map((o) => o.name).join(', '), to: null }]);
+            op.items = parts.map((o) => ({ before: o, after: null }));
+            op.targetName = `${parts.length} objects`;
+            return op;
+          }
+          return this.build({ type: 'delete', target: parts[0].id }, meta);
+        }
         const members = this.groupMembers(cmd.target);
         if (members) {
           const op = this.makeOp('delete', meta, `Delete design (${members.length} parts)`, `Delete "${members[0].group}" (${members.length} parts)`,
@@ -1015,7 +1027,12 @@ export class SceneStore {
         const current = this.selection();
         const members = cmd.target === null ? null : this.groupMembers(cmd.target);
         let message: string;
-        if (cmd.target === null) {
+        if (cmd.targets) {
+          // Box selection: an explicit list of object ids (unknown ids are ignored, not guessed).
+          const ids = this.objects.filter((o) => cmd.targets!.includes(o.id)).map((o) => o.id);
+          this.selectedIds = cmd.add ? [...current.filter((id) => !ids.includes(id)), ...ids] : ids;
+          message = ids.length ? `Selected ${ids.length} object${ids.length === 1 ? '' : 's'}.` : 'Nothing inside the box.';
+        } else if (cmd.target === null) {
           this.selectedIds = [];
           message = 'Selection cleared.';
         } else if (members) {
