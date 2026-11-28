@@ -138,6 +138,7 @@
 .hud-tag {
   white-space: nowrap; font: 500 10px/1.4 var(--mono); letter-spacing: 0.1em; text-transform: uppercase;
   text-shadow: 0 0 6px #05080b, 0 0 2px #05080b;
+  padding: 2px 5px; background: rgba(5, 8, 11, 0.78); box-shadow: 0 0 0 1px rgba(71, 221, 228, 0.1);
 }
 .hud-tag b { display: block; font-weight: 500; color: var(--h-hi); }
 .hud-tag i { display: block; font-style: normal; font-weight: 400; letter-spacing: 0.04em; color: var(--h-mid); }
@@ -193,7 +194,7 @@
 .home-hint { flex: 1; min-width: 220px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
 
 /* Set up once (VoiceOS link + Blender add-on) */
-.home-setup { margin-top: 12px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; }
+.home-setup { margin-top: 12px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 0; }
 .home-setup p { margin: 8px 0 6px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
 .home-setup a.btn { display: inline-flex; text-decoration: none; }
 .home-setup input { font-family: var(--mono); font-size: 12px; }
@@ -209,6 +210,9 @@
 .home-copy > :nth-child(4) { animation-delay: 180ms; }
 .home-copy > :nth-child(5) { animation-delay: 240ms; }
 
+/* Narrow frames: the readout drops its second line so the centre callout clears it, then the callouts go. */
+@media (max-width: 1200px) { .hud-more { display: none; } }
+@media (max-width: 940px) { .hud-tags { display: none; } }
 @media (max-width: 860px) {
   .home-inner { grid-template-columns: minmax(0, 1fr); padding: 20px 16px 56px; }
   .home-hero { grid-template-columns: minmax(0, 1fr); }
