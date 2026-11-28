@@ -9,20 +9,20 @@ Background: a group is a flat label — each member has `group: "<name>"` in `sh
 Positions are world coordinates, so grouping and ungrouping never move anything. Whole-group move, delete
 and resize already exist in `server/store.ts` (`groupMembers()` finds members by name).
 
-### G1 — Multi-selection in the store — Not started
+### G1 — Multi-selection in the store — Done and verified (`tests/grouping.test.ts`)
 - Files: `shared/types.ts` (`SceneState.selectedIds`, `select` command gains `add?: boolean`), `server/store.ts`, `server/app.ts` (`/api/select` passes `add`), `src/api.ts` (`api.select(target, add)`).
 - Change: keep `selectedId` as the primary (last) selection. Maintain `selectedIds` beside it: plain select → `[id]`; `add` toggles; a group name selects all members; clear → `[]`. Prune ids of objects that no longer exist after every commit, undo and redo.
 - Edge cases: toggling off the primary makes the previous one primary; selecting during a pending proposal must not disturb it.
 - Acceptance: `selectedIds` is always a subset of existing object ids and contains `selectedId` when that is set. Existing tests untouched.
 
-### G2 — `group` and `ungroup` commands — Not started
+### G2 — `group` and `ungroup` commands — Done and verified (`tests/grouping.test.ts`)
 - Files: `shared/types.ts`, `server/store.ts`.
 - `group { name?, targets?: string[] }`: targets default to `selectedIds`; needs ≥ 2 objects (or ≥ 1 when adding to an existing group name). Name default `group`, `group 2`… via `uniqueGroupName`. A name equal to an existing object name is rejected (same rule as designs). Members already in another group move to the new one; the message says how many.
 - `ungroup { target }`: a group name clears `group` on all members; an object name clears it on that object only. Unknown target → clear error.
 - No geometry changes → apply immediately (like rename), push an undo snapshot, bump the revision, add a history entry.
 - Acceptance: positions, rotations and dimensions are identical before and after; one undo restores the labels; works on desk/table, AI designs and drawn paths.
 
-### G3 — Group rename, rotate, duplicate — Not started
+### G3 — Group rename, rotate, duplicate — Done and verified (`tests/grouping.test.ts`)
 - Rename: `rename` with a group target renames the label; member names that start with the old name get the new prefix.
 - Rotate: `rotate` with a group target rotates every member about the group's bounding-box centre. Position = pivot + R·(position − pivot); orientation = R ∘ member rotation, converted back to XYZ Euler degrees (use three.js `Euler`/`Quaternion`, order 'XYZ'). One proposal with `items`, one undo.
 - Duplicate: `duplicate` with a group target copies all members with new ids, a new unique group name, shifted along +X by the group's width + 10 mm. One proposal with `items`; advance `nextObject` by the member count on commit (see the `table`/`assembly`/`path` line in `execute`).

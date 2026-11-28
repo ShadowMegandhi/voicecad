@@ -159,8 +159,8 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
     send(res, store.cancel(metaOf(req), (req.body as { operationId?: string } | undefined)?.operationId));
   });
   app.post('/api/select', (req, res) => {
-    const target = (req.body as { target?: string | null } | undefined)?.target ?? null;
-    send(res, store.execute({ type: 'select', target }, metaOf(req)));
+    const body = (req.body ?? {}) as { target?: string | null; add?: unknown };
+    send(res, store.execute({ type: 'select', target: body.target ?? null, add: body.add === true }, metaOf(req)));
   });
   app.post('/api/undo', (req, res) => send(res, store.undo(metaOf(req))));
   app.post('/api/redo', (req, res) => send(res, store.redo(metaOf(req))));

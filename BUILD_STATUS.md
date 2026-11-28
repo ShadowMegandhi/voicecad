@@ -3,8 +3,8 @@
 Updated 2026-11-28 ~2:00 pm EST.
 
 - **Branch:** `feat/grouping` (from `main` at `d4be944`)
-- **Last checkpoint:** continuation documents added; grouping not started in code yet
-- **`npm run check`:** passes on the base commit (typecheck, 158 tests, build)
+- **Last checkpoint:** store side of grouping done and tested (G1–G3); UI (G4, G5) and typed/voice (G6) not started
+- **`npm run check`:** passes (typecheck, 168 tests, build)
 - **Hosted site:** serving `main`
 - **Current focus:** grouping and ungrouping (see `REMAINING_TASKS.md`, tasks G1–G6)
 - **Blockers:** none
