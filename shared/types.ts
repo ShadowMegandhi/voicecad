@@ -1,7 +1,8 @@
 // Shared domain types. All lengths are millimetres, all angles are degrees.
 
-export type Shape = 'box' | 'cylinder' | 'sphere' | 'monkey';
-export const SHAPES: readonly Shape[] = ['box', 'cylinder', 'sphere', 'monkey'];
+import type { Shape } from './shapes';
+export type { Shape } from './shapes';
+export { SHAPES } from './shapes';
 
 export type DimKey = 'width' | 'height' | 'depth' | 'diameter';
 export type Axis = 'x' | 'y' | 'z';
@@ -147,7 +148,7 @@ export type Command =
   | { type: 'move'; target?: string; x?: number; y?: number; z?: number; relative?: boolean; unit?: string }
   | { type: 'rotate'; target?: string; axis: string; angle: number; relative?: boolean }
   | { type: 'place_on_top'; target?: string; base: string }
-  | ({ type: 'table'; kind?: string; name?: string; top_thickness?: number; leg_thickness?: number } & LengthInput)
+  | ({ type: 'table'; kind?: string; name?: string; top_thickness?: number; leg_thickness?: number; assumptions?: string[] } & LengthInput)
   | { type: 'assembly'; name: string; unit?: string; parts: PartInput[]; overall?: { width?: number; height?: number; depth?: number }; assumptions?: string[] }
   | { type: 'hole'; target?: string; diameter?: number; radius?: number; unit?: string; axis?: string; x?: number; y?: number; z?: number }
   | { type: 'remove_holes'; target?: string }

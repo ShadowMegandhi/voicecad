@@ -6,7 +6,12 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
+import { SHAPE_DEFS, SHAPES } from '../shared/shapes';
 import type { Command } from '../shared/types';
+
+// Every registered solid the designer may use as a part (the free-form monkey mesh is not a building block).
+const PART_SHAPES = SHAPES.filter((k) => k !== 'monkey');
+const PART_SHAPE_LIST = PART_SHAPES.map((k) => `${k} — ${SHAPE_DEFS[k].description} Needs: ${SHAPE_DEFS[k].hint}.`).join('\n  ');
 
 // An OpenRouter key (sk-or-...) is also accepted: OpenRouter serves an Anthropic-compatible
 // Messages API at https://openrouter.ai/api, used here through the same Anthropic SDK.
@@ -24,11 +29,11 @@ const DesignSchema = z.object({
   name: z.string().describe('Short lowercase name for the whole design, e.g. "chair".'),
   parts: z.array(z.object({
     name: z.string().describe('Short part name, e.g. "seat", "front left leg".'),
-    shape: z.enum(['box', 'cylinder', 'sphere']),
-    width: num.describe('Box only: size along X, mm.'),
-    height: num.describe('Box and cylinder: size along Y (up), mm.'),
-    depth: num.describe('Box only: size along Z, mm.'),
-    diameter: num.describe('Cylinder and sphere: diameter, mm.'),
+    shape: z.enum(PART_SHAPES as [string, ...string[]]).describe('One of the part shapes listed in the instructions. Give exactly the sizes that shape needs and null for the others.'),
+    width: num.describe('Size along X, mm — only for shapes that need a width.'),
+    height: num.describe('Size along Y (up), mm — only for shapes that need a height.'),
+    depth: num.describe('Size along Z, mm — only for shapes that need a depth.'),
+    diameter: num.describe('Diameter, mm — only for shapes that need a diameter.'),
     x: z.number().describe('Centre X, mm.'),
     y: z.number().describe('Centre Y, mm. The floor is Y = 0.'),
     z: z.number().describe('Centre Z, mm.'),
@@ -49,7 +54,9 @@ Coordinate system and units
 - All numbers are millimetres. Convert whatever units the user used (1 cm = 10 mm, 1 m = 1000 mm, 1 inch = 25.4 mm).
 - X is width (left-right), Y is height (up), Z is depth (front-back). The floor is the plane Y = 0.
 - A part's x, y, z is its geometric centre. A box of height 40 resting on the floor has y = 20.
-- Parts are boxes (width, height, depth), cylinders (diameter, height; the axis runs along Y unless rotated) and spheres (diameter). Rotation is in degrees about X, Y, Z; rotation_z = 90 lays a cylinder along X, rotation_x = 90 lays it along Z.
+- Parts are boxes (width, height, depth), cylinders (diameter, height; the axis runs along Y unless rotated) and spheres (diameter). More part shapes are available when they fit better; each needs exactly the sizes listed and no others:
+  ${PART_SHAPE_LIST}
+- Rotation is in degrees about X, Y, Z; rotation_z = 90 lays a cylinder along X, rotation_x = 90 lays it along Z.
 
 How to design
 - Build the object the way it is really made: a desk is a top on legs, a chair is a seat, legs and a backrest, a shelf is side panels with boards between them. Never answer with a single box for a real-world object.

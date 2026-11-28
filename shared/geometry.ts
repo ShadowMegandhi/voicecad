@@ -1,29 +1,16 @@
 // Deterministic closed-form geometry for the primitives.
-import { SUZANNE_EXTENTS } from './suzanne';
+import { SHAPE_DEFS, SHAPES, shapeDef } from './shapes';
 import type { Axis, CadObject, DimKey, Hole, Shape, Vec3 } from './types';
 
-export const DIM_KEYS: Record<Shape, DimKey[]> = {
-  box: ['width', 'height', 'depth'],
-  cylinder: ['diameter', 'height'],
-  sphere: ['diameter'],
-  monkey: ['height'],
-};
+/** Required dimension keys per shape, from the registry. */
+export const DIM_KEYS = Object.fromEntries(SHAPES.map((k) => [k, [...SHAPE_DEFS[k].dims]])) as Record<Shape, DimKey[]>;
 
 type Dims = CadObject['dimensions'];
 type Solid = Pick<CadObject, 'shape' | 'dimensions'> & { holes?: Hole[] };
 
 /** Unrotated extents along X (width), Y (height), Z (depth). */
 export function extents(shape: Shape, d: Dims): Vec3 {
-  switch (shape) {
-    case 'box':
-      return { x: d.width!, y: d.height!, z: d.depth! };
-    case 'cylinder':
-      return { x: d.diameter!, y: d.height!, z: d.diameter! };
-    case 'sphere':
-      return { x: d.diameter!, y: d.diameter!, z: d.diameter! };
-    case 'monkey':
-      return { x: SUZANNE_EXTENTS.x * d.height!, y: d.height!, z: SUZANNE_EXTENTS.z * d.height! };
-  }
+  return shapeDef(shape).extents(d);
 }
 
 /** Length of a through-hole along the given local axis. */
@@ -31,47 +18,19 @@ export const holeLength = (o: Solid, axis: Axis) => extents(o.shape, o.dimension
 
 /**
  * Volume in mm³, exact (closed form), with through-holes subtracted.
- * Returns null for the monkey, which is a free-form mesh with no closed-form volume.
+ * Returns null for shapes with no closed-form volume (the free-form monkey mesh).
  */
 export function volume(o: Solid): number | null {
-  const d = o.dimensions;
-  let v: number;
-  switch (o.shape) {
-    case 'box':
-      v = d.width! * d.height! * d.depth!;
-      break;
-    case 'cylinder':
-      v = Math.PI * (d.diameter! / 2) ** 2 * d.height!;
-      break;
-    case 'sphere':
-      v = (4 / 3) * Math.PI * (d.diameter! / 2) ** 3;
-      break;
-    case 'monkey':
-      return null;
-  }
+  let v = shapeDef(o.shape).volume(o.dimensions);
+  if (v === null) return null;
   for (const h of o.holes ?? []) v -= Math.PI * (h.diameter / 2) ** 2 * holeLength(o, h.axis);
   return v;
 }
 
-/** Total surface area in mm² (holes add their bore wall and remove two end discs). Null for the monkey. */
+/** Total surface area in mm² (holes add their bore wall and remove two end discs). Null when there is no exact formula. */
 export function surfaceArea(o: Solid): number | null {
-  const d = o.dimensions;
-  let a: number;
-  switch (o.shape) {
-    case 'box':
-      a = 2 * (d.width! * d.height! + d.width! * d.depth! + d.height! * d.depth!);
-      break;
-    case 'cylinder': {
-      const r = d.diameter! / 2;
-      a = 2 * Math.PI * r * (r + d.height!);
-      break;
-    }
-    case 'sphere':
-      a = 4 * Math.PI * (d.diameter! / 2) ** 2;
-      break;
-    case 'monkey':
-      return null;
-  }
+  let a = shapeDef(o.shape).area(o.dimensions);
+  if (a === null) return null;
   for (const h of o.holes ?? []) {
     const r = h.diameter / 2;
     a += 2 * Math.PI * r * holeLength(o, h.axis) - 2 * Math.PI * r * r;

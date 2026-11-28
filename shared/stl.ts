@@ -47,6 +47,43 @@ export function makeGeometry(o: Pick<CadObject, 'shape' | 'dimensions'> & { hole
       return new THREE.CylinderGeometry(d.diameter! / 2, d.diameter! / 2, d.height!, 64);
     case 'sphere':
       return new THREE.SphereGeometry(d.diameter! / 2, 48, 32);
+    case 'cone':
+      return new THREE.ConeGeometry(d.diameter! / 2, d.height!, 64);
+    case 'pyramid': {
+      const [x, y, z] = [d.width! / 2, d.height! / 2, d.depth! / 2];
+      const A = [-x, -y, -z], B = [x, -y, -z], C = [x, -y, z], D = [-x, -y, z], P = [0, y, 0];
+      // Non-indexed so every face keeps its own flat normal. Winding is outward.
+      return flat([A, B, C, A, C, D, D, C, P, C, B, P, B, A, P, A, D, P]);
+    }
+    case 'wedge': {
+      const [x, y] = [d.width! / 2, d.height! / 2];
+      const profile = new THREE.Shape().moveTo(-x, -y).lineTo(x, -y).lineTo(-x, y).closePath();
+      const g = new THREE.ExtrudeGeometry(profile, { depth: d.depth!, bevelEnabled: false });
+      g.translate(0, 0, -d.depth! / 2);
+      return g;
+    }
+    case 'ellipsoid': {
+      // Vertices are generated at the exact semi-axes (the geometry is built, not a scaled mesh).
+      const g = new THREE.SphereGeometry(1, 48, 32);
+      g.scale(d.width! / 2, d.height! / 2, d.depth! / 2);
+      g.computeVertexNormals();
+      return g;
+    }
+    case 'hemisphere': {
+      const r = d.diameter! / 2;
+      const pts = [new THREE.Vector2(0, 0)];
+      for (let i = 0; i <= 24; i++) pts.push(new THREE.Vector2(r * Math.cos((i / 24) * (Math.PI / 2)), r * Math.sin((i / 24) * (Math.PI / 2))));
+      const g = new THREE.LatheGeometry(pts, 64);
+      g.translate(0, -r / 2, 0); // centre on the bounding box, like every other shape
+      return g;
+    }
+    case 'capsule':
+      return new THREE.CapsuleGeometry(d.diameter! / 2, d.height! - d.diameter!, 16, 48);
+    case 'prism': {
+      const g = new THREE.CylinderGeometry(d.diameter! / 2, d.diameter! / 2, d.height!, 6).toNonIndexed();
+      g.computeVertexNormals();
+      return g;
+    }
     case 'monkey': {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(SUZANNE_POSITIONS.map((v) => v * d.height!), 3));
@@ -55,6 +92,14 @@ export function makeGeometry(o: Pick<CadObject, 'shape' | 'dimensions'> & { hole
       return g;
     }
   }
+}
+
+/** Flat-shaded triangle soup from a list of [x, y, z] vertices (three per face). */
+function flat(vertices: number[][]): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(vertices.flat(), 3));
+  g.computeVertexNormals();
+  return g;
 }
 
 export function buildExportScene(objects: CadObject[]): THREE.Scene {

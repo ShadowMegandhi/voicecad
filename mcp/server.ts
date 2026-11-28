@@ -5,6 +5,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { SHAPE_DEFS, SHAPES } from '../shared/shapes';
 import type { Command, CommandResult, SceneState } from '../shared/types';
 
 const BASE = process.env.VOICECAD_URL ?? `http://127.0.0.1:${process.env.VOICECAD_PORT ?? 8787}`;
@@ -106,12 +107,12 @@ server.registerTool('voicecad_status', {
 
 server.registerTool('create_shape', {
   description:
-    'Propose ONE primitive: a box, cylinder, sphere or monkey. Use this only when the user literally asks for that primitive. '
+    `Propose ONE primitive: ${SHAPES.join(', ')}. Use this only when the user literally asks for that primitive. `
     + 'For a real-world object (desk, table, chair, shelf, bracket, ...) use create_table or create_assembly instead — never substitute a plain box. Box needs width (X), height (Y, vertical) and depth (Z). '
     + 'Cylinder needs diameter or radius, plus height. Sphere needs diameter or radius. Monkey (Blender\'s Suzanne head) needs height. Only pass dimensions the user stated; '
     + 'missing ones are rejected, never guessed. The shape rests on the ground unless a position is given. Creates a pending preview that needs confirmation.',
   inputSchema: z.strictObject({
-    shape: z.enum(['box', 'cylinder', 'sphere', 'monkey']),
+    shape: z.enum(SHAPES as [string, ...string[]]).describe(SHAPES.map((k) => `${k}: ${SHAPE_DEFS[k].hint}`).join('; ')),
     name: z.string().min(1).max(60).optional().describe('Unique object name, e.g. "base plate".'),
     width: len('Box width along X.'),
     height: len('Box or cylinder height along Y (vertical). "tall"/"thick" mean height.'),

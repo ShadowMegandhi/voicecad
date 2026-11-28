@@ -2,6 +2,7 @@
 // it is NOT how VoiceOS commands arrive (those are structured MCP tool calls).
 import { NAMED_COLORS } from '../shared/colors';
 import type { Command, DimKey, PendingOperation } from '../shared/types';
+import { SHAPE_ALIASES, SHAPE_DEFS } from '../shared/shapes';
 import { UNIT_PATTERN, toMm } from '../shared/units';
 
 export type Parsed =
@@ -87,8 +88,27 @@ function extractDims(s: string): { dims: Lengths; error?: string } {
 
 const clean = (name: string) => name.replace(/^(the|a|an)\s+/, '').replace(/\s+(object|shape|part)$/, '').trim();
 
+/**
+ * "can you build me a desk" → "build me a desk"; "i'd like a desk" → "i want a desk".
+ * Courtesy words carry no modelling meaning, so they are dropped before any pattern is tried.
+ * (normalize() has already removed apostrophes and the trailing question mark.)
+ */
+export const stripPolite = (s: string) => s
+  .replace(/^(?:(?:hey|hi|ok|okay|please|can you|could you|would you|will you)\s+)+/, '')
+  .replace(/^(?:id|i would) like you to\s+/, '')
+  .replace(/^(?:id|i would) like\s+/, 'i want ')
+  .replace(/^please\s+/, '')
+  .replace(/\s+please$/, '');
+
 export function parseCommand(input: string, pending: PendingOperation | null): Parsed {
-  const s = normalize(input);
+  // "hex prism" → "prism", "dome" → "hemisphere": multi-word shape names become registry keys.
+  // Only in the shape slot of a create command — never inside an object's name or a target.
+  const n = stripPolite(normalize(input));
+  const nameAt = n.search(/\s(?:named|called)\s/);
+  const head = nameAt === -1 ? n : n.slice(0, nameAt);
+  const s = /^(?:please )?(?:create|add|make|build|new|i want|i need|give me)\s/.test(n)
+    ? SHAPE_ALIASES.reduce((t, [re, key]) => t.replace(re, key), head) + n.slice(head.length)
+    : n;
   if (!s) return { kind: 'error', message: 'Type a command.' };
   const err = (message: string): Parsed => ({ kind: 'error', message });
   const cmd = (command: Command): Parsed => ({ kind: 'command', command });
@@ -122,10 +142,26 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
   }
 
   // create a box named base plate 80 millimetres wide 50 millimetres deep and 10 millimetres tall
-  if ((m = /^(?:please )?(?:create|add|make|build|new|i want|i need|give me)\s+(?:me )?(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|thats|which|about|around|roughly|approximately|-?\d)|$)(.*)$/.exec(s))
+  if ((m = /^(?:please )?(?:create|add|make|build|new|i want|i need|give me)\s+(?:me )?(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|thats|which|about|around|roughly|approximately|-?\d|(?:width|height|depth|length|thickness|diameter|radius)\s+(?:of\s+)?-?\d)|$)(.*)$/.exec(s))
     && !/^(it|the)$/.test(m[1])) {
-    const { dims, error } = extractDims(m[3] ?? '');
+    let rest = m[3] ?? '';
+    // "100 by 50 by 20 mm" / "100 x 50 x 20" → width × depth × height (footprint, then thickness), for
+    // shapes with those three parameters. PrecisionGuard reads the interpretation back before anything is applied.
+    const triple: Lengths = {};
+    const boxLike = (SHAPE_DEFS as Record<string, { dims: readonly string[] }>)[m[1]]?.dims.includes('width');
+    const BY = '\\s*(?:by|x|×|\\*)\\s*';
+    const t = boxLike ? new RegExp(`${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?(?![a-z])`).exec(rest) : null;
+    if (t) {
+      const units = [t[2], t[4], t[6]];
+      const shared = units.filter(Boolean).at(-1); // "100 by 50 by 20 mm": one trailing unit covers all three
+      const mm = (v: string, u?: string) => (shared ? toMm(Number(v), u ?? shared) : Number(v));
+      triple.width = mm(t[1], units[0]); triple.depth = mm(t[3], units[1]); triple.height = mm(t[5], units[2]);
+      if (shared) triple.unit = 'mm';
+      rest = rest.replace(t[0], ' ');
+    }
+    const { dims: named, error } = extractDims(rest);
     if (error) return err(error);
+    const dims = { ...triple, ...named };
     if (m[1] === 'desk' || m[1] === 'table') {
       return cmd({ type: 'table', kind: m[1], name: m[2] ? clean(m[2]) : undefined, ...dims });
     }

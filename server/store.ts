@@ -1,5 +1,6 @@
 // Authoritative scene store + command engine.
 // Every mutation — voice (MCP), typed text or manual UI — goes through execute()/confirm().
+import { shapeDef } from '../shared/shapes';
 import { DEFAULT_COLOR, parseColor } from '../shared/colors';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { DIM_KEYS, aabbHalf, boxesOverlap, extents, holeLength, holeProblem, volume } from '../shared/geometry';
@@ -305,12 +306,19 @@ export class SceneStore {
       if (provided.length === 0) {
         throw new CadError(`Please specify the new ${allowed.join(', ').replace(/, ([^,]*)$/, ' or $1')}.`);
       }
-      return { ...base, ...given };
+      return this.checked(shape, { ...base, ...given });
     }
     const missing = allowed.filter((k) => given[k] === undefined);
     if (missing.length) throw new CadError(`Please specify the ${list(missing)}.`);
     const dims: Dimensions = {};
     for (const k of allowed) dims[k] = given[k];
+    return this.checked(shape, dims);
+  }
+
+  /** Shape-specific rule between parameters (from the registry), e.g. a capsule's height vs diameter. */
+  private checked(shape: Shape, dims: Dimensions): Dimensions {
+    const problem = shapeDef(shape).check?.(dims);
+    if (problem) throw new CadError(problem);
     return dims;
   }
 
@@ -416,7 +424,7 @@ export class SceneStore {
       case 'create': {
         const shape = String(cmd.shape ?? '').trim().toLowerCase() as Shape;
         if (!SHAPES.includes(shape)) {
-          throw new CadError(`Unsupported shape "${cmd.shape}". Supported shapes: box, cylinder, sphere, monkey.`);
+          throw new CadError(`Unsupported shape "${cmd.shape}". Supported shapes: ${SHAPES.join(', ')}.`);
         }
         const dimensions = this.resolveDims(shape, cmd);
         const name = cmd.name?.trim() || this.uniqueName(`${cap(shape)} ${this.nextObject}`);
@@ -440,7 +448,8 @@ export class SceneStore {
       case 'table': {
         const kindWord = String(cmd.kind ?? 'table').toLowerCase() === 'desk' ? 'desk' : 'table';
         const { width, height, depth } = this.resolveDims('box', cmd) as Required<Pick<Dimensions, 'width' | 'height' | 'depth'>>;
-        const assumptions: string[] = [];
+        // Assumptions made upstream (e.g. typical overall sizes for a typed request with none) are shown first.
+        const assumptions: string[] = (cmd.assumptions ?? []).filter((a) => typeof a === 'string' && a.trim()).map((a) => a.trim().slice(0, 200));
         const optional = (v: number | undefined, label: string, fallback: number, note: string) => {
           if (v === undefined || v === null) {
             assumptions.push(`${note} ${fmtMm(fallback)}`);
@@ -479,7 +488,7 @@ export class SceneStore {
           const label = p.name?.trim() || `part ${i + 1}`;
           try {
             const shape = String(p.shape ?? '').trim().toLowerCase() as Shape;
-            if (!SHAPES.includes(shape)) throw new CadError(`Unsupported shape "${p.shape}". Supported shapes: box, cylinder, sphere, monkey.`);
+            if (!SHAPES.includes(shape)) throw new CadError(`Unsupported shape "${p.shape}". Supported shapes: ${SHAPES.join(', ')}.`);
             const dimensions = this.resolveDims(shape, { ...p, unit: cmd.unit });
             const color = p.color === undefined ? DEFAULT_COLOR : parseColor(p.color);
             if (!color) throw new CadError(`Unsupported colour "${p.color}".`);
