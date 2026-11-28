@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Box, ChevronDown, Download, Info, Keyboard, Plus, Redo2, Ruler, ShieldCheck, Undo2, X, Zap,
+  AlertTriangle, Box, ChevronDown, CornerDownLeft, Download, Info, Pencil, Plus, Redo2, Ruler, ShieldCheck, TerminalSquare, Undo2, X, Zap,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { DIM_KEYS } from '../shared/geometry';
@@ -22,9 +22,13 @@ export default function App() {
   const [project, setProject] = useState('Untitled project');
   const [menu, setMenu] = useState<'add' | 'export' | null>(null);
   const [adding, setAdding] = useState<Shape | null>(null);
+  const [cmdText, setCmdText] = useState('');
+  const cmdInput = useRef<HTMLInputElement>(null);
+  const useExample = (text: string) => { setCmdText(text); cmdInput.current?.focus(); };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null);
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -64,7 +68,10 @@ export default function App() {
             <small>Speak. Verify. Build.</small>
           </div>
         </div>
-        <input className="project" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project name" />
+        <label className="project-wrap" title="Project name — used for export file names">
+          <input className="project" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project name" />
+          <Pencil size={11} />
+        </label>
         <div className="sep" />
 
         <button className="tb" disabled={!state.canUndo || !!state.pending} onClick={() => api.undo()} title={state.undoLabel ? `Undo: ${state.undoLabel}` : 'Nothing to undo'}>
@@ -99,7 +106,7 @@ export default function App() {
           <Ruler size={15} /> <span className="lbl">Dimensions</span>
         </button>
         <button
-          className={`tb toggle${state.precisionMode ? ' on' : ' amber'}`}
+          className={`tb toggle${state.precisionMode ? ' guard-on' : ' amber'}`}
           onClick={() => api.setPrecision(!state.precisionMode)}
           title="Precision Mode previews every geometry change before applying it. Off = Rapid Mode."
         >
@@ -109,7 +116,7 @@ export default function App() {
 
         <div className="spacer" />
         <div className="menu-wrap" onClick={(e) => e.stopPropagation()}>
-          <button className="tb accent" onClick={() => setMenu(menu === 'export' ? null : 'export')}><Download size={15} /> Export <ChevronDown size={12} /></button>
+          <button className="tb outline" onClick={() => setMenu(menu === 'export' ? null : 'export')}><Download size={15} /> Export <ChevronDown size={12} /></button>
           {menu === 'export' && (
             <div className="menu right">
               <button onClick={exportJson}>Project JSON <small>exact parametric state</small></button>
@@ -120,20 +127,23 @@ export default function App() {
       </header>
 
       <aside className="left">
-        <ObjectTree state={state} />
+        <ObjectTree state={state} onAdd={setAdding} onExample={useExample} />
         <History history={state.history} />
       </aside>
 
       <main className="viewport">
         <Viewport state={state} showDims={showDims} view={view} />
-        <div className="hud">
-          Units: mm · Grid 10 mm / 50 mm · <span className="ax x">X</span> width <span className="ax y">Y</span> height <span className="ax z">Z</span> depth
-        </div>
         {state.pending && (
-          <div className="hud pending-hud">
-            {state.pending.kind === 'delete' || state.pending.kind === 'reset' ? 'Red = pending deletion' : 'Cyan ghost = proposed, not applied'}
+          <div className={`hud pending-hud${state.pending.kind === 'delete' || state.pending.kind === 'reset' ? ' danger' : ''}`}>
+            <ShieldCheck size={13} />
+            {state.pending.kind === 'delete' || state.pending.kind === 'reset'
+              ? 'Proposed deletion (red) — not applied until you confirm'
+              : 'Proposed change (cyan ghost) — not applied until you confirm'}
           </div>
         )}
+        <div className="dock">
+          <CommandBar text={cmdText} setText={setCmdText} inputRef={cmdInput} />
+        </div>
       </main>
 
       <aside className="right">
@@ -142,7 +152,16 @@ export default function App() {
       </aside>
 
       <footer className="bottom">
-        <CommandBar />
+        <div className="scene-info">
+          <span>mm</span>
+          <span className="opt">grid 10 / 50 mm</span>
+          <span className="opt"><span className="ax x">X</span> width · <span className="ax y">Y</span> height · <span className="ax z">Z</span> depth</span>
+          <span>{state.objects.length} object{state.objects.length === 1 ? '' : 's'}</span>
+          <span>rev {state.revision}</span>
+          {state.pending
+            ? <span className="pending-note">1 change awaiting confirmation</span>
+            : <span className="ready-note">Ready</span>}
+        </div>
         <IntegrationStatus mcp={state.mcp} blender={state.blender} revision={state.revision} live={live} />
       </footer>
 
@@ -162,8 +181,7 @@ export default function App() {
   );
 }
 
-function CommandBar() {
-  const [text, setText] = useState('');
+function CommandBar({ text, setText, inputRef }: { text: string; setText: (t: string) => void; inputRef: React.RefObject<HTMLInputElement | null> }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!text.trim()) return;
@@ -172,17 +190,19 @@ function CommandBar() {
   };
   return (
     <form className="cmd" onSubmit={submit}>
-      <span className="cmd-label" title="Parsed by a small deterministic parser. This is not VoiceOS.">
-        <Keyboard size={14} /> <span className="lbl">Text command</span>
+      <span className="cmd-label" title="Typed commands use a small deterministic parser. Spoken commands arrive from VoiceOS as MCP tool calls.">
+        <TerminalSquare size={15} />
       </span>
       <input
+        ref={inputRef}
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder='Type a command — e.g. "create a box 80 by 50 by 10 mm", then "confirm"'
         aria-label="Text command"
         spellCheck={false}
       />
-      <button className="btn" type="submit">Send</button>
+      <span className="kbd" aria-hidden="true">Enter</span>
+      <button className="btn" type="submit" aria-label="Send command"><CornerDownLeft size={14} /> <span className="lbl">Send</span></button>
     </form>
   );
 }

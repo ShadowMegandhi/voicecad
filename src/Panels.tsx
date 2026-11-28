@@ -1,26 +1,63 @@
 import {
-  AlertTriangle, Box, Check, Circle, CircleDot, Copy, Cylinder, Keyboard, Mic, MousePointer2, ShieldCheck, Smile, Trash2, X,
+  AlertTriangle, ArrowRight, Ban, Box, Check, Circle, CircleDot, Clock, Copy, Cylinder, Info, Plus, Replace, ShieldCheck, Smile, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DIM_KEYS, surfaceArea, volume } from '../shared/geometry';
-import type { CadObject, Command, CommandSource, HistoryEntry, SceneState, Shape } from '../shared/types';
+import type { CadObject, Change, Command, CommandSource, HistoryEntry, SceneState, Shape } from '../shared/types';
+import { SHAPES } from '../shared/types';
 import { fmt } from '../shared/units';
 import { api } from './api';
 
 export const SHAPE_ICON: Record<Shape, typeof Box> = { box: Box, cylinder: Cylinder, sphere: Circle, monkey: Smile };
-const SOURCE_ICON: Record<CommandSource, typeof Box> = { mcp: Mic, text: Keyboard, manual: MousePointer2 };
+const STATUS_ICON: Record<HistoryEntry['status'], typeof Box> = {
+  committed: Check, pending: Clock, cancelled: Ban, replaced: Replace, rejected: AlertTriangle, info: Info,
+};
+/** Real commands from DEMO.md, in the typed grammar the parser accepts. */
+const EXAMPLES = [
+  'create a box named base plate, 80 mm wide, 50 mm deep and 10 mm tall',
+  'create a cylinder named mounting boss, 20 mm in diameter and 30 mm tall',
+  'create a box 100 by 50 by 20 mm',
+];
 const SOURCE_LABEL: Record<CommandSource, string> = { mcp: 'VoiceOS · MCP', text: 'Typed text', manual: 'Manual' };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ---------- Left sidebar ----------
 
-export function ObjectTree({ state }: { state: SceneState }) {
+export function ObjectTree({ state, onAdd, onExample }: { state: SceneState; onAdd: (s: Shape) => void; onExample: (text: string) => void }) {
   const { objects, selectedId, pending } = state;
+  const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(false);
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [menu]);
   return (
     <section className="panel grow">
-      <h2>Objects <span className="count">{objects.length}</span></h2>
+      <h2>
+        Objects <span className="count">{objects.length}</span>
+        <span className="menu-wrap" onClick={(e) => e.stopPropagation()}>
+          <button className="icon-btn" aria-label="Add shape" title="Add shape" onClick={() => setMenu(!menu)}><Plus size={14} /></button>
+          {menu && (
+            <div className="menu">
+              {SHAPES.map((sh) => {
+                const Icon = SHAPE_ICON[sh];
+                return <button key={sh} onClick={() => { onAdd(sh); setMenu(false); }}><Icon size={14} /> {cap(sh)}</button>;
+              })}
+            </div>
+          )}
+        </span>
+      </h2>
       <div className="list">
-        {objects.length === 0 && !pending && <p className="empty">No objects yet. Say or type a create command, or use Add.</p>}
+        {objects.length === 0 && !pending && (
+          <>
+            <p className="empty">No objects yet. Speak a create command through VoiceOS, type one below the model, or use Add.</p>
+            <div className="examples">
+              <span>Try typing</span>
+              {EXAMPLES.map((ex) => <button key={ex} className="example" onClick={() => onExample(ex)}>{ex}</button>)}
+            </div>
+          </>
+        )}
         {objects.map((o) => {
           const Icon = SHAPE_ICON[o.shape];
           const deleting = pending?.kind === 'reset' || (pending?.kind === 'delete' && pending.targetId === o.id);
@@ -58,10 +95,10 @@ export function History({ history }: { history: HistoryEntry[] }) {
       <div className="list">
         {history.length === 0 && <p className="empty">Commands appear here with their source and outcome.</p>}
         {[...history].reverse().map((h) => {
-          const Icon = SOURCE_ICON[h.source];
+          const Icon = STATUS_ICON[h.status];
           return (
             <div key={h.id} className={`hist ${h.status}`} title={h.detail ?? ''}>
-              <Icon size={12} />
+              <Icon size={13} aria-hidden />
               <div>
                 <div className="hist-text">{h.text}</div>
                 <div className="hist-meta">
@@ -92,56 +129,46 @@ export function GuardPanel({ state }: { state: SceneState }) {
       </h2>
 
       {!pending && !rejected && (
-        <div className="guard-idle">
-          <div className="status ok"><Check size={13} /> No pending operation</div>
-          <p>
-            {precisionMode
-              ? 'Every geometry change is previewed here and in the viewport before it is applied.'
-              : 'Rapid Mode: valid non-destructive changes apply immediately (undo available). Deletions still need confirmation.'}
-          </p>
-          <p className="muted">Scene revision {revision}</p>
+        <div
+          className="guard-idle"
+          title={precisionMode
+            ? 'Every geometry change is previewed here and in the viewport before it is applied.'
+            : 'Rapid Mode: valid non-destructive changes apply immediately (undo available). Deletions still need confirmation.'}
+        >
+          <Check size={13} />
+          <span>No pending change</span>
+          <span className="rev">rev {revision}</span>
         </div>
       )}
 
       {rejected && (
         <div className="guard-body">
           <div className="status bad"><AlertTriangle size={13} /> Rejected — model unchanged</div>
-          <Field label={rejected.source === 'text' ? 'Typed command' : 'Received command'}>“{rejected.text}”</Field>
+          <Field quote label={rejected.source === 'text' ? 'Typed command' : 'Received command'}>“{rejected.text}”</Field>
           <Field label="Reason">{rejected.detail}</Field>
           <p className="muted">Scene revision {revision} · nothing was applied</p>
         </div>
       )}
 
       {pending && (
-        <div className="guard-body">
+        <div className="guard-body" key={pending.id}>
           <div className="status wait"><span className="pulse" /> Awaiting confirmation</div>
+          <p className="muted">Proposed only. Nothing below has been applied to the model.</p>
 
-          <div className="stage">Stage 1 · Command verification</div>
-          {pending.typedText && <Field label="Typed command (verbatim)">“{pending.typedText}”</Field>}
+          <div className="stage">1 · Command received</div>
+          {pending.typedText && <Field quote label="Typed command (verbatim)">“{pending.typedText}”</Field>}
           {pending.relayedText && (
-            <Field label="Received via VoiceOS (agent wording, not a verbatim transcript)">“{pending.relayedText}”</Field>
+            <Field quote label="Received via VoiceOS (agent wording, not a verbatim transcript)">“{pending.relayedText}”</Field>
           )}
           <Field label="Interpreted as">{pending.interpreted}</Field>
-          <div className="grid2">
-            <Field label="Target object">{pending.targetName}</Field>
-            <Field label="Requested action">{pending.action}</Field>
-            <Field label="Source">{SOURCE_LABEL[pending.source]}</Field>
-            <Field label="Units">millimetres (mm), degrees</Field>
-          </div>
+          <p className="muted facts">
+            {pending.action} · target “{pending.targetName}” · {SOURCE_LABEL[pending.source]} · units mm, degrees
+          </p>
 
-          <div className="stage">Stage 2 · Proposed change</div>
-          <table className="changes">
-            <thead><tr><th /><th>Current</th><th>Proposed</th></tr></thead>
-            <tbody>
-              {pending.changes.map((c) => (
-                <tr key={c.label}>
-                  <td>{c.label}</td>
-                  <td>{c.from ?? '—'}</td>
-                  <td className={c.to === null ? 'removed' : 'proposed'}>{c.to ?? 'removed'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="stage">2 · Proposed change</div>
+          <div className="chgs">
+            {pending.changes.map((c) => <ChangeRow key={c.label} c={c} />)}
+          </div>
           {pending.before && pending.kind !== 'delete' && (
             <p className="muted">Unlisted dimensions of “{pending.targetName}” are unchanged.</p>
           )}
@@ -169,9 +196,35 @@ export function GuardPanel({ state }: { state: SceneState }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** "80 mm" → { n: 80, unit: "mm" }; anything else (lists, text) → null, and no delta is shown. */
+const measure = (v: string | null) => {
+  const m = v === null ? null : /^(-?\d+(?:\.\d+)?)\s*(mm³|mm²|mm|°)$/.exec(v.trim());
+  return m ? { n: Number(m[1]), unit: m[2] } : null;
+};
+
+/** One proposed change: current → proposed, plus the difference when both are plain measurements. Display only. */
+function ChangeRow({ c }: { c: Change }) {
+  const from = measure(c.from);
+  const to = measure(c.to);
+  const delta = from && to && from.unit === to.unit ? to.n - from.n : null;
   return (
-    <div className="field">
+    <div className="chg">
+      <span className="chg-label">{c.label}</span>
+      <span className="chg-vals">
+        {c.from !== null && <><span className="from">{c.from}</span><ArrowRight className="arrow" size={12} aria-label="changes to" /></>}
+        <span className={`to${c.to === null ? ' removed' : ''}`}>{c.to ?? 'removed'}</span>
+        {c.from === null && c.to !== null && <span className="tag">new</span>}
+      </span>
+      {delta !== null && delta !== 0 && (
+        <span className="chg-delta">change: {delta > 0 ? '+' : '−'}{fmt(Math.abs(delta))} {to!.unit}</span>
+      )}
+    </div>
+  );
+}
+
+function Field({ label, children, quote }: { label: string; children: React.ReactNode; quote?: boolean }) {
+  return (
+    <div className={`field${quote ? ' quote' : ''}`}>
       <label>{label}</label>
       <div>{children}</div>
     </div>
@@ -212,7 +265,7 @@ export function Inspector({ state }: { state: SceneState }) {
   const o = state.objects.find((x) => x.id === state.selectedId);
   return (
     <section className="panel grow inspector">
-      <h2>Specifications</h2>
+      <h2>Inspector</h2>
       {!o ? <p className="empty">Select an object in the viewport or the object list to inspect and edit it.</p> : <ObjectSpecs o={o} />}
     </section>
   );
@@ -242,28 +295,28 @@ function ObjectSpecs({ o }: { o: CadObject }) {
         <span className="meta">{o.shape} · {o.id}</span>
       </div>
 
-      <h3>Dimensions</h3>
+      <h3>Geometry</h3>
       <div className="nums">
         {DIM_KEYS[o.shape].map((k) => (
           <Num key={k} label={cap(k)} value={o.dimensions[k]!} suffix="mm" onCommit={(val) => send({ type: 'modify', target: o.id, [k]: val })} />
         ))}
       </div>
 
-      <h3>Position (centre)</h3>
+      <h3>Transform · position of centre</h3>
       <div className="nums three">
         {(['x', 'y', 'z'] as const).map((k) => (
           <Num key={k} label={k.toUpperCase()} value={o.position[k]} suffix="mm" onCommit={(val) => send({ type: 'move', target: o.id, [k]: val })} />
         ))}
       </div>
 
-      <h3>Rotation</h3>
+      <h3>Transform · rotation</h3>
       <div className="nums three">
         {(['x', 'y', 'z'] as const).map((k) => (
           <Num key={k} label={k.toUpperCase()} value={o.rotation[k]} suffix="°" onCommit={(val) => send({ type: 'rotate', target: o.id, axis: k, angle: val, relative: false })} />
         ))}
       </div>
 
-      <h3>Properties</h3>
+      <h3>Appearance</h3>
       <dl>
         <dt>Colour</dt>
         <dd>
@@ -275,15 +328,11 @@ function ObjectSpecs({ o }: { o: CadObject }) {
           />
           <span className="mono">{o.color}</span>
         </dd>
-        <dt>Volume</dt>
-        <dd>{v === null ? <span className="muted">free-form mesh — no exact formula</span> : <>{fmt(v)} mm³ <span className="muted">({fmt(v / 1000)} cm³)</span></>}</dd>
-        <dt>Surface area</dt>
-        <dd>{area === null ? <span className="muted">—</span> : `${fmt(area)} mm²`}</dd>
       </dl>
 
       {canDrill && (
         <>
-          <h3>Through-holes <span className="count">{o.holes.length}</span></h3>
+          <h3>Holes · through <span className="count">{o.holes.length}</span></h3>
           {o.holes.map((h, i) => (
             <div key={i} className="hole-row">
               <CircleDot size={12} /> ⌀ {fmt(h.diameter)} mm along {h.axis.toUpperCase()}
@@ -307,6 +356,14 @@ function ObjectSpecs({ o }: { o: CadObject }) {
           </form>
         </>
       )}
+
+      <h3>Calculated</h3>
+      <dl>
+        <dt>Volume</dt>
+        <dd>{v === null ? <span className="muted">free-form mesh — no exact formula</span> : <>{fmt(v)} mm³ <span className="muted">({fmt(v / 1000)} cm³)</span></>}</dd>
+        <dt>Surface area</dt>
+        <dd>{area === null ? <span className="muted">—</span> : `${fmt(area)} mm²`}</dd>
+      </dl>
 
       <div className="actions">
         <button className="btn" onClick={() => send({ type: 'duplicate', target: o.id })}><Copy size={13} /> Duplicate</button>

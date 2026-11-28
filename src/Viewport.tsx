@@ -11,8 +11,10 @@ import { fmt } from '../shared/units';
 import { api } from './api';
 
 const DEG = Math.PI / 180;
-const CYAN = '#22d3ee';
-const RED = '#f43f5e';
+// Cyan is reserved for PROPOSED geometry; committed selection is silver.
+const CYAN = '#47dde4';
+const RED = '#f0566a';
+const SILVER = '#e8edf2';
 
 export type ViewName = 'iso' | 'front' | 'top' | 'right';
 export interface ViewRequest {
@@ -37,27 +39,27 @@ function Label({ position, text, pending }: { position: P3; text: string; pendin
   const fov = useThree((s) => (s.camera as THREE.PerspectiveCamera).fov);
   const { texture, w, h } = useMemo(() => {
     const scale = 2;
-    const font = '600 12px ui-monospace, Menlo, Consolas, monospace';
+    const font = "500 12px 'Geist Mono', ui-monospace, Menlo, Consolas, monospace";
     const canvas = document.createElement('canvas');
     let ctx = canvas.getContext('2d')!;
     ctx.font = font;
     const w = Math.ceil(ctx.measureText(text).width) + 14;
-    const h = 20;
+    const h = 22;
     canvas.width = w * scale;
     canvas.height = h * scale;
     ctx = canvas.getContext('2d')!;
     ctx.scale(scale, scale);
-    ctx.fillStyle = pending ? 'rgba(4, 28, 36, 0.94)' : 'rgba(10, 15, 26, 0.92)';
-    ctx.strokeStyle = pending ? CYAN : '#64748b';
+    ctx.fillStyle = pending ? 'rgba(10, 34, 38, 0.95)' : 'rgba(17, 19, 22, 0.94)';
+    ctx.strokeStyle = pending ? CYAN : '#5b6572';
     if (pending) ctx.setLineDash([4, 3]);
     ctx.beginPath();
     ctx.roundRect(0.5, 0.5, w - 1, h - 1, 3);
     ctx.fill();
     ctx.stroke();
     ctx.font = font;
-    ctx.fillStyle = pending ? CYAN : '#f1f5f9';
+    ctx.fillStyle = pending ? CYAN : SILVER;
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 7, h / 2 + 0.5);
+    ctx.fillText(text, 7, h / 2 + 1);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     return { texture, w, h };
@@ -97,16 +99,16 @@ function Solid({ o, selected, deleting }: { o: CadObject; selected: boolean; del
       >
         <meshStandardMaterial
           color={deleting ? RED : o.color}
-          emissive={deleting ? RED : selected ? CYAN : '#000000'}
-          emissiveIntensity={deleting ? 0.45 : selected ? 0.08 : 0}
-          roughness={0.55}
-          metalness={0.15}
+          emissive={deleting ? RED : '#000000'}
+          emissiveIntensity={deleting ? 0.45 : 0}
+          roughness={0.48}
+          metalness={0.22}
           transparent={deleting}
           opacity={deleting ? 0.8 : 1}
         />
-        {o.shape !== 'monkey' && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#0b1220'} />}
+        {o.shape !== 'monkey' && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#15181c'} />}
         {(selected || deleting) && (
-          <Outlines thickness={0.9} color={deleting ? RED : CYAN} />
+          <Outlines thickness={1.1} color={deleting ? RED : SILVER} />
         )}
       </mesh>
     </Placed>
@@ -118,7 +120,8 @@ function Ghost({ o }: { o: CadObject }) {
   return (
     <Placed o={o}>
       <mesh geometry={geometry} renderOrder={2}>
-        <meshBasicMaterial color={CYAN} transparent opacity={0.22} depthWrite={false} side={THREE.DoubleSide} />
+        {/* polygonOffset: where the ghost is coplanar with the committed solid, draw it cleanly in front (no z-fighting). */}
+        <meshBasicMaterial color={CYAN} transparent opacity={0.2} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
         <Edges threshold={20} color={CYAN} />
       </mesh>
       {o.shape === 'sphere' && (
@@ -158,7 +161,7 @@ function Dimensions({ o, pending }: { o: CadObject; pending: boolean }) {
   const e = extents(o.shape, o.dimensions);
   const [hx, hy, hz] = [e.x / 2, e.y / 2, e.z / 2];
   const g = Math.max(4, Math.max(e.x, e.y, e.z) * 0.1) * (pending ? 2.1 : 1);
-  const color = pending ? CYAN : '#e2e8f0';
+  const color = pending ? CYAN : '#c5ccd4';
   const d = o.dimensions;
 
   // Each entry: dimension line from a to b, with extension lines back to the object at a0/b0.
@@ -240,15 +243,16 @@ export function Viewport({ state, showDims, view }: { state: SceneState; showDim
   return (
     <Canvas
       shadows
+      dpr={[1, 2]}
       camera={{ position: [150, 110, 170], fov: 38, near: 1, far: 50000 }}
       onPointerMissed={() => selectedId && void api.select(null)}
     >
-      <color attach="background" args={['#0b1220']} />
-      <hemisphereLight args={['#dbeafe', '#0f172a', 0.9]} />
-      <directionalLight position={[220, 380, 260]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]}>
+      <color attach="background" args={['#111316']} />
+      <hemisphereLight args={['#f2f4f7', '#1a1d21', 0.85]} />
+      <directionalLight position={[220, 380, 260]} intensity={2.3} castShadow shadow-mapSize={[2048, 2048]}>
         <orthographicCamera attach="shadow-camera" args={[-500, 500, 500, -500, 1, 2000]} />
       </directionalLight>
-      <directionalLight position={[-200, 150, -250]} intensity={0.6} />
+      <directionalLight position={[-240, 160, -220]} intensity={0.75} color="#dfe6ee" />
 
       <Grid
         position={[0, -0.02, 0]}
@@ -257,14 +261,14 @@ export function Viewport({ state, showDims, view }: { state: SceneState; showDim
         sectionSize={50}
         cellThickness={0.6}
         sectionThickness={1.1}
-        cellColor="#2b3d5f"
-        sectionColor="#44679e"
+        cellColor="#30363f"
+        sectionColor="#525b68"
         fadeDistance={1400}
         fadeStrength={1.4}
       />
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]} receiveShadow>
         <planeGeometry args={[4000, 4000]} />
-        <shadowMaterial transparent opacity={0.3} />
+        <shadowMaterial transparent opacity={0.34} />
       </mesh>
       {/* World axes: X red, Y green, Z blue */}
       <Line points={[[0, 0, 0], [70, 0, 0]]} color="#f87171" lineWidth={2} />
@@ -287,8 +291,8 @@ export function Viewport({ state, showDims, view }: { state: SceneState; showDim
 
       <OrbitControls makeDefault target={[0, 10, 0]} enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI * 0.98} />
       <CameraRig request={view} objects={ghost ? [...objects, ghost] : objects} />
-      <GizmoHelper alignment="bottom-right" margin={[72, 72]}>
-        <GizmoViewport axisColors={['#f87171', '#4ade80', '#60a5fa']} labelColor="#0b1220" />
+      <GizmoHelper alignment="top-right" margin={[64, 64]}>
+        <GizmoViewport axisColors={['#f87171', '#4ade80', '#60a5fa']} labelColor="#111316" />
       </GizmoHelper>
     </Canvas>
   );
