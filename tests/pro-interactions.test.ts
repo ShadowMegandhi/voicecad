@@ -348,6 +348,8 @@ describe('materials', () => {
   it('older objects (a material but no appearance) still show the preset\'s own colour', () => {
     const legacy = { color: '#8fa3bf', material: 'wood' };
     expect(resolveLook(legacy)).toMatchObject({ color: '#a0703f', roughness: 0.7, texture: 'wood' });
+    // ...but one that was given its own colour keeps it: a red metal part is red metal.
+    expect(resolveLook({ color: '#e5484d', material: 'metal' })).toMatchObject({ color: '#e5484d', metalness: 1 });
     expect(resolveLook({ color: '#8fa3bf' })).toMatchObject({ color: '#8fa3bf', roughness: 0.48, metalness: 0.22, opacity: 1, texture: null });
   });
   it('survives resizing, duplicating, and saving and reopening a project; bad appearance in a file is dropped', () => {

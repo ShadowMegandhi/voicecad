@@ -9,6 +9,7 @@ import { BLENDER_EXPORT_FORMATS } from '../shared/types';
 import { API_BASE, api, apiUrl, download, useScene } from './api';
 import { currentProjectId, renameProject, upsertProject } from './projects';
 import { ConnectPanel } from './ConnectPanel';
+import { useAnnounceProject } from './toolsLink';
 import { ReferenceImage } from './ReferenceImage';
 import { LeaveDialog } from './LeaveDialog';
 import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
@@ -70,6 +71,8 @@ export default function App() {
   const [menu, setMenu] = useState<'add' | 'export' | null>(null);
   const [adding, setAdding] = useState<Shape | null>(null);
   const [connecting, setConnecting] = useState(false);
+  // Tell VoiceOS and Blender (set up once, for all projects) that this is the project open right now.
+  useAnnounceProject(API_BASE ? currentProjectId() : null);
   const [leaving, setLeaving] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [draw, setDraw] = useState<DrawState | null>(null);

@@ -2,8 +2,8 @@
 
 Updated 2026-11-28 ~4:30 pm EST.
 
-- **Branch:** `feat/pro-interactions-materials` (from `origin/main` at `35223df`, with `origin/feat/box-select-ungroup-delete` merged in)
-- **Last checkpoint:** professional interactions (Z box-select, Delete key, shortcuts + reference) and the material system (36 presets, textures, inspector, typed/voice, Blender payload); pushed, not merged
+- **Branch:** `feat/pro-interactions-materials` (from `origin/main`; `origin/feat/box-select-ungroup-delete` and `origin/main` at `5842c53` merged in)
+- **Last checkpoint:** professional interactions (Z box-select, Delete key, shortcuts + reference) and the material system (36 presets, textures, inspector, typed/voice, Blender payload); pull request open against `main`, not merged
 - **`npm run check`:** passes (typecheck, 243 tests, build)
 - **Hosted site:** serving `main` (none of this is live until the branch is merged)
 - **Current focus:** owner review of this branch; see section M of `HANDOFF.md`

@@ -209,6 +209,8 @@ export type PartInput = LengthInput & {
   z?: number;
   rotation?: Partial<Vec3>;
   color?: string;
+  /** Optional surface material for this part (plastic, metal, wood, glass, rubber, concrete). */
+  material?: string;
 };
 
 export type Command =

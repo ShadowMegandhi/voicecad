@@ -43,6 +43,15 @@ const MAX_REFERENCE_BYTES = 3_000_000;
 const EXPORT_TTL_S = 60 * 60 * 24;
 const EXPORT_TYPES: Record<string, string> = { glb: 'model/gltf-binary', fbx: 'application/octet-stream', obj: 'text/plain' };
 
+/**
+ * The Blender add-on, pre-configured for download: its default backend becomes `base`, and with a link code it
+ * connects by itself and follows whichever project that browser has open (see LINK_CODE in the add-on).
+ */
+export function bakeAddon(source: string, base: string, code?: string): string {
+  const out = source.replaceAll('"http://127.0.0.1:8787"', JSON.stringify(base));
+  return code && /^[a-z0-9]{12,32}$/.test(code) ? out.replace('LINK_CODE = ""', `LINK_CODE = ${JSON.stringify(code)}`) : out;
+}
+
 export interface ConnectOptions {
   /** Source of blender/voicecad_bridge.py, served pre-configured for this scene. */
   blenderAddon?: string;
@@ -467,7 +476,7 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
     if (!/^https?:\/\/[\w.:\-/]+$/.test(base)) return res.status(400).json({ ok: false, message: 'Bad scene URL.' });
     res.setHeader('Content-Type', 'text/x-python; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="voicecad_bridge.py"');
-    res.send(source.replaceAll('"http://127.0.0.1:8787"', JSON.stringify(base)));
+    res.send(bakeAddon(source, base, typeof req.query.code === 'string' ? req.query.code : undefined));
   });
 
   app.post('/api/mcp/heartbeat', (req, res) => {

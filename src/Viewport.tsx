@@ -76,7 +76,7 @@ function Label({ position, text, pending }: { position: P3; text: string; pendin
   const fov = useThree((s) => (s.camera as THREE.PerspectiveCamera).fov);
   const { texture, w, h } = useMemo(() => {
     const scale = 2;
-    const font = "500 12px 'Geist Mono', ui-monospace, Menlo, Consolas, monospace";
+    const font = "500 12px 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace";
     const canvas = document.createElement('canvas');
     let ctx = canvas.getContext('2d')!;
     ctx.font = font;

@@ -148,7 +148,8 @@ tab and a cancelled pointer, so the camera can never stay locked. Silver, not cy
 **Materials (`shared/materials.ts` is the single definition).**
 - `CadObject.material` = preset id (36 presets; the original six ids are unchanged). `CadObject.appearance` = optional
   adjustments (`roughness`, `metalness`, `opacity`, `texture`, `textureScale`, `textureRotation`). `resolveLook()` turns
-  both into what is drawn. Objects saved before this (material, no `appearance`) still show the preset's own colour.
+  both into what is drawn. The object's colour is the base colour (a red metal part is red metal, as on `main`); only an
+  object still in the default colour with no `appearance` shows the preset's own colour.
 - One command, `material`, applies at once and is one undo step: `target` (object or design name), `targets`, or the
   selection. `material: "default"` removes it; `reset: true` drops adjustments. `color` also accepts `targets`.
 - Web: `MeshPhysicalMaterial`, studio reflections generated in the browser (`RoomEnvironment`, no download), glass by
@@ -156,8 +157,9 @@ tab and a cancelled pointer, so the camera can never stay locked. Silver, not cy
   face (`withBoxUVs`), so a pattern keeps its size on every face and after resizing.
 - Inspector: `src/MaterialPanel.tsx` (library with thumbnails rendered once on one off-screen canvas, sliders that preview
   live and commit on release, texture controls). Works on one object or the whole selection.
-- Blender: the payload carries `look` (resolved surface) per object; `look_material()` in the add-on builds a Principled
-  BSDF from it. **Compiled only — never run in Blender here.** Texture images are not sent; Blender shows its own
+- Blender: the payload carries `look` (resolved surface) per object. The six original presets, unadjusted, still go
+  through `preset_material()` (the path verified in Blender on `main`); newer presets and adjusted ones go through
+  `look_material()`, which builds a Principled BSDF from `look`. **Compiled only — never run in Blender here.** Texture images are not sent; Blender shows its own
   procedural grain / bump. Users must re-download the add-on from the Connect dialog to get it.
 - These are visual finishes only. No density, strength or thermal data; nothing feeds a calculation.
 

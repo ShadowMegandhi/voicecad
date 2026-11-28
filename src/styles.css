@@ -27,8 +27,9 @@
   --amber: var(--warn);
   --green: var(--ok);
   /* type */
-  --font: 'Geist', Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --font: 'IBM Plex Sans', Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --display: 'Archivo', 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --fs-xs: 11px;
   --fs-sm: 12px;
   --fs: 13px;
@@ -78,7 +79,7 @@ input:focus-visible, select:focus-visible { outline: none; }
   position: relative; z-index: 30;
 }
 .brand { display: flex; align-items: center; gap: 9px; margin-right: 8px; flex: none; white-space: nowrap; }
-.brand strong { display: block; font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.01em; line-height: 1.15; }
+.brand strong { display: block; font-family: var(--display); font-size: var(--fs-lg); font-weight: 700; letter-spacing: 0; line-height: 1.15; }
 .brand small { display: block; color: var(--muted); font-size: var(--fs-xs); letter-spacing: 0.02em; }
 .logo {
   flex: none; width: 28px; height: 28px; border-radius: var(--r); display: grid; place-items: center;
@@ -86,7 +87,7 @@ input:focus-visible, select:focus-visible { outline: none; }
 }
 .project-wrap { display: inline-flex; align-items: center; gap: 4px; color: var(--faint); }
 .project {
-  width: 150px; height: var(--ctl); background: transparent; border: 1px solid transparent; border-radius: var(--r-sm);
+  width: 130px; height: var(--ctl); background: transparent; border: 1px solid transparent; border-radius: var(--r-sm);
   padding: 0 8px; color: var(--muted); text-overflow: ellipsis;
 }
 .project:hover { border-color: var(--line); color: var(--text); }
@@ -551,3 +552,13 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .shortcut { display: grid; grid-template-columns: 128px minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); line-height: 1.35; }
 .shortcut .keys { display: flex; flex-wrap: wrap; gap: 4px; }
 kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text); background: var(--inset); border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; line-height: 17px; white-space: nowrap; }
+
+/* ---------- real connection check marks (src/ToolsStatus.tsx) ---------- */
+.tool-status-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.tool-status { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); }
+.tool-status svg { flex: none; margin-top: 1px; color: var(--muted); }
+.tool-status b { color: var(--text); font-weight: 600; }
+.tool-status.ok { border-color: #2f9e6e; background: rgba(47, 158, 110, 0.10); }
+.tool-status.ok svg { color: #3ecf8e; }
+.tool-status.was { border-color: #b98a2e; background: rgba(224, 163, 58, 0.08); }
+.tool-status.was svg { color: #e0a33a; }

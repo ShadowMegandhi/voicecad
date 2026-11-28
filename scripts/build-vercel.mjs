@@ -48,6 +48,10 @@ writeFileSync(path.join(out, 'config.json'), JSON.stringify({
   routes: [
     { src: '^/s/([a-z0-9]+)/api/(.*)$', dest: '/api?__sid=$1&__path=$2' },
     { src: '^/s/([a-z0-9]+)/mcp/?$', dest: '/api?__sid=$1&__path=mcp' }, // VoiceOS connects here by URL
+    // One set-up for every project: these follow whichever project the browser with this code has open.
+    { src: '^/api/link/([a-z0-9]+)$', dest: '/api?__link=$1' },
+    { src: '^/mcp/([a-z0-9]+)/?$', dest: '/api?__link=$1&__path=mcp' },
+    { src: '^/addon/([a-z0-9]+)$', dest: '/api?__link=$1&__path=addon' },
     { src: '^/new/?$', dest: '/api?__new=1' }, // straight into a fresh scene (old "/" behaviour, kept for links)
     { handle: 'filesystem' },
     { src: '^/$', dest: '/index.html' }, // home page: saved projects, new project, open a shared link

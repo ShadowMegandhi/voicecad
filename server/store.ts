@@ -29,7 +29,8 @@ interface Snapshot {
 }
 
 const MCP_ALIVE_MS = 8000;
-const BLENDER_ALIVE_MS = 4000;
+// Generous on purpose: a slow request (AI design, big upload, a cold start on the hosted site) must not show "link lost".
+const BLENDER_ALIVE_MS = 20000;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const COUNT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const list = (items: string[]) =>
@@ -796,7 +797,9 @@ export class SceneStore {
             };
             const position = { x: coord(p.x, 'X', 0), y: 0, z: coord(p.z, 'Z', 0) };
             position.y = coord(p.y, 'Y', aabbHalf({ shape, dimensions, rotation }).y);
-            return { name: label, shape, dimensions, position, rotation, color, holes: [] };
+            const named = typeof p.material === 'string' ? parseMaterial(p.material) : null;
+            const material = named && named !== 'default' ? named : undefined;
+            return { name: label, shape, dimensions, position, rotation, color, holes: [], ...(material ? { material } : {}) };
           } catch (e) {
             if (e instanceof CadError || e instanceof UnitError) throw new CadError(`Part "${label}": ${e.message}`);
             throw e;
@@ -1360,7 +1363,7 @@ export class SceneStore {
             }
             if (adjusted.length || color) {
               // First adjustment of an older object: its preset colour becomes its own colour, so nothing shifts.
-              if (preset && !next.appearance) next.color = preset.color;
+              if (preset && !next.appearance) next.color = resolveLook(o).color;
               next.appearance = { ...(next.appearance ?? {}), ...overrides };
             }
             if (color) next.color = color;

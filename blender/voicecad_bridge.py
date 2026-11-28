@@ -160,6 +160,9 @@ def build_mesh(mesh, data):
     mesh.update()
 
 
+VERTEX_COLOR_LAYER = "VoiceCAD Colour"
+
+
 class Imports:
     """Meshes of imported models (STL/OBJ/GLB/PLY files added on the website), by mesh id."""
     cache = {}  # mesh id -> (positions, indices): unit box centred on the origin, VoiceCAD axes (Y up)
@@ -186,7 +189,10 @@ def fetch_import(mesh_id, timeout=20.0):
         indices.frombytes(base64.b64decode(wire["indices"]))
         if indices.itemsize != 4 or len(positions) % 3 or len(indices) % 3 or (indices and max(indices) >= len(positions) // 3):
             raise ValueError("bad mesh")
-        Imports.cache[mesh_id] = (positions, indices)
+        colors = base64.b64decode(wire["colors"]) if wire.get("colors") else None
+        if colors is not None and len(colors) != len(positions):  # 3 bytes per vertex, like 3 floats per vertex
+            colors = None
+        Imports.cache[mesh_id] = (positions, indices, colors)
         Imports.failed.discard(mesh_id)
         return True
     except (urllib.error.URLError, OSError, ValueError, KeyError):
@@ -214,11 +220,19 @@ def build_import_mesh(mesh, data):
         bm.to_mesh(mesh)
         bm.free()
     else:
-        positions, indices = loaded
+        positions, indices, colors = loaded
         # VoiceCAD (x, y, z), Y up  ->  Blender (x, -z, y), Z up. A pure rotation, so triangle winding is kept.
         verts = [(positions[i] * w, -positions[i + 2] * dp, positions[i + 1] * h) for i in range(0, len(positions), 3)]
         faces = [(indices[i], indices[i + 1], indices[i + 2]) for i in range(0, len(indices), 3)]
         mesh.from_pydata(verts, [], faces)
+        if colors:
+            layer = mesh.color_attributes.get(VERTEX_COLOR_LAYER) or mesh.color_attributes.new(VERTEX_COLOR_LAYER, "BYTE_COLOR", "POINT")
+            flat = []
+            for i in range(0, len(colors), 3):  # sRGB bytes -> linear floats, RGBA per vertex
+                flat += [srgb_to_linear(colors[i] / 255), srgb_to_linear(colors[i + 1] / 255), srgb_to_linear(colors[i + 2] / 255), 1.0]
+            layer.data.foreach_set("color", flat)
+            for poly in mesh.polygons:
+                poly.use_smooth = True
     mesh.update()
 
 
@@ -284,18 +298,16 @@ def add_holes(col, obj, data):
 
 
 def set_color(obj, hex_color, override=None):
-    if override is None:
-        h = hex_color.lstrip("#")
-        rgba = tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)) + (1.0,)
-    else:
-        rgba = override
+    # VoiceCAD colours are sRGB hex; Blender wants linear values (without this, colours look washed out).
+    rgba = hex_to_linear(hex_color) if override is None else override
     name = "VoiceCAD %s" % obj["voicecad_id"]
     mat = bpy.data.materials.get(name) or bpy.data.materials.new(name)
     mat.diffuse_color = rgba
-    if mat.node_tree is not None:
-        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+    nt = _node_tree(mat)
+    if nt is not None:
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if bsdf is not None:
-            bsdf.inputs["Base Color"].default_value = rgba
+            _set_input(bsdf, rgba, "Base Color")
     if not obj.data.materials:
         obj.data.materials.append(mat)
     else:
@@ -314,7 +326,8 @@ MATERIAL_PRESETS = {
     "rubber": {"color": "#2b2d31", "roughness": 0.95},
     "concrete": {"color": "#9a9a96", "roughness": 0.9, "bump": True},
 }
-PRESET_VERSION = 1  # bump to rebuild preset materials saved in older .blend files
+DEFAULT_OBJECT_COLOR = "#8fa3bf"  # VoiceCAD's "no colour chosen"; a material keeps its natural colour then
+PRESET_VERSION = 2  # bump to rebuild preset materials saved in older .blend files
 MAX_BEVEL_MODIFIER_MM = 1000.0
 MAX_SMOOTH_LEVEL = 3
 
@@ -353,10 +366,13 @@ def _node_tree(mat):
     return mat.node_tree
 
 
-def preset_material(name):
-    """The shared material datablock for a preset, e.g. "VoiceCAD Wood" (built once, then reused)."""
+def preset_material(name, tint=None):
+    """The shared material for a preset, e.g. "VoiceCAD Wood" - or "VoiceCAD Wood #b01818" when the object has
+    its own colour (tint, sRGB hex), so a red metal part is red metal rather than plain grey metal."""
     preset = MATERIAL_PRESETS[name]
-    title = "VoiceCAD %s" % name.capitalize()
+    if tint:
+        preset = dict(preset, color=tint)
+    title = "VoiceCAD %s" % name.capitalize() + (" %s" % tint if tint else "")
     mat = bpy.data.materials.get(title)
     if mat is not None and mat.get("voicecad_preset") == PRESET_VERSION and mat.node_tree is not None:
         return mat
@@ -407,6 +423,33 @@ def preset_material(name):
         if height is not None and normal is not None:
             nt.links.new(noise.outputs["Fac"], height)
             nt.links.new(bump.outputs["Normal"], normal)
+    mat["voicecad_preset"] = PRESET_VERSION
+    return mat
+
+
+def vertex_color_material():
+    """Material that shows a mesh's own per-vertex colours (blended models keep each part's colour this way)."""
+    title = "VoiceCAD Vertex Colours"
+    mat = bpy.data.materials.get(title)
+    if mat is not None and mat.get("voicecad_preset") == PRESET_VERSION and mat.node_tree is not None:
+        return mat
+    mat = mat or bpy.data.materials.new(title)
+    mat.diffuse_color = (0.8, 0.8, 0.8, 1.0)
+    nt = _node_tree(mat)
+    if nt is None:
+        return mat
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (400, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    _set_input(bsdf, 0.5, "Roughness")
+    attr = nt.nodes.new("ShaderNodeVertexColor")
+    attr.location = (-300, 0)
+    attr.layer_name = VERTEX_COLOR_LAYER
+    base = _socket(bsdf, "Base Color")
+    if base is not None:
+        nt.links.new(attr.outputs["Color"], base)
     mat["voicecad_preset"] = PRESET_VERSION
     return mat
 
@@ -590,11 +633,14 @@ def sync_object(col, existing, data, preview=False):
         set_color(obj, data["color"], CYAN)
     elif data.get("pendingDelete"):
         set_color(obj, data["color"], RED)
-    elif isinstance(data.get("look"), dict):
-        # Current VoiceCAD: the resolved surface for this object (any preset, with the user's adjustments).
+    elif isinstance(data.get("look"), dict) and (data.get("material") not in MATERIAL_PRESETS or data.get("appearance")):
+        # A newer preset, or one the user adjusted: build it from the resolved surface VoiceCAD sent.
         assign_material(obj, look_material(obj, data["look"]))
     elif data.get("material") in MATERIAL_PRESETS:
-        assign_material(obj, preset_material(data["material"]))
+        own = (data.get("color") or "").lower()
+        assign_material(obj, preset_material(data["material"], own if own and own != DEFAULT_OBJECT_COLOR else None))
+    elif data["shape"] == "import" and (Imports.cache.get(data.get("meshId")) or (None, None, None))[2]:
+        assign_material(obj, vertex_color_material())  # a blended / painted model keeps its per-area colours
     else:
         set_color(obj, data["color"])
     return obj
@@ -643,6 +689,34 @@ def setup_units(scene):
 # (server/app.ts replaces that exact quoted string). LOCAL_URL is built in two parts so the swap leaves it alone.
 DEFAULT_URL = "http://127.0.0.1:8787"
 LOCAL_URL = "http://127.0.0.1" + ":8787"
+# Filled in when the add-on is downloaded from the website: a private code shared with the browser it was
+# downloaded in. With it, Blender connects by itself and FOLLOWS whichever project that browser has open -
+# install once, nothing to paste or re-download for a new project.
+LINK_CODE = ""
+FOLLOW_EVERY_S = 3.0
+FOLLOW_FRESH_S = 150.0  # the browser counts as "has a project open" this long after its last ping
+
+
+def site_root():
+    """https://host of the website this add-on came from, or None for the local app."""
+    import re
+    m = re.match(r"^(https?://[^/]+)/s/[a-z0-9]+/?$", DEFAULT_URL)
+    return m.group(1) if m else None
+
+
+def follow_once(timeout=6.0):
+    """Ask the website which project the paired browser has open. Returns its backend URL, or None."""
+    root = site_root()
+    if not (LINK_CODE and root):
+        return None
+    # The version header tells the website "Blender is running", which it shows as a check mark.
+    req = urllib.request.Request("%s/api/link/%s" % (root, LINK_CODE), headers={"X-Blender-Version": bpy.app.version_string})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        info = json.loads(res.read().decode("utf-8"))
+    sid = info.get("sid")
+    if not sid or float(info.get("age", 1e9)) > FOLLOW_FRESH_S:
+        return None
+    return "%s/s/%s" % (root, sid)
 
 
 def effective_url(scene_value):
@@ -653,8 +727,28 @@ def effective_url(scene_value):
     return url or DEFAULT_URL
 
 
+def show_materials_in_viewports():
+    """Blender's default "Solid" view shows flat colours only. Switch 3D views to Material Preview so wood grain,
+    metal, glass and painted colours are visible. Done once per connection; the user can switch back freely."""
+    switched = 0
+    wm = bpy.context.window_manager
+    for window in (wm.windows if wm else []):
+        for area in window.screen.areas:
+            if area.type != "VIEW_3D":
+                continue
+            for space in area.spaces:
+                if space.type == "VIEW_3D" and space.shading.type == "SOLID":
+                    space.shading.type = "MATERIAL"
+                    switched += 1
+    return switched
+
+
 class Link:
-    url = DEFAULT_URL
+    viewport_done = False  # True once this connection has switched the 3D views to Material Preview
+    url = DEFAULT_URL  # None while waiting (auto mode) for the browser to open a project
+    following = False  # True when started automatically / with a link code: follow the browser's open project
+    last_follow = 0.0
+    units_url = None  # the project whose scene units have been set up
     running = False
     thread = None
     inbox = queue.Queue()
@@ -681,17 +775,50 @@ def poll_once(timeout=2.0):
     return payload
 
 
+def _switch_project(url):
+    """Poll thread: start mirroring another project (the one the browser just opened)."""
+    Link.url = url
+    Link.key = ""
+    Link.applied_revision = None
+    with Results.lock:
+        Results.uploaded.clear()
+        Results.queued.clear()
+        Results.exports_handled.clear()
+    while not Link.inbox.empty():
+        Link.inbox.get_nowait()
+    Link.status = "Connecting to the project open in your browser…"
+
+
+def _follow_step():
+    """Poll thread: every few seconds, check which project the paired browser has open and switch to it."""
+    if not Link.following or time.time() - Link.last_follow < FOLLOW_EVERY_S:
+        return
+    Link.last_follow = time.time()
+    try:
+        target = follow_once()
+    except (urllib.error.URLError, OSError, ValueError):
+        return
+    if target and target != Link.url:
+        _switch_project(target)
+
+
 def _poll_loop():
     while Link.running:
+        _follow_step()
+        if Link.url is None:
+            Link.status = "Ready - open a project at %s and it appears here" % (site_root() or "VoiceCAD")
+            time.sleep(1.0)
+            continue
+        local = "127.0.0.1" in Link.url or "localhost" in Link.url
         try:
-            payload = poll_once()
+            payload = poll_once(timeout=2.0 if local else 8.0)
             if payload is not None:
                 Link.inbox.put(payload)
-            if Link.status.startswith("Waiting") or Link.status == "Connecting…":
+            if Link.status.startswith("Waiting") or Link.status.startswith("Connecting"):
                 Link.status = "Connected"
-            time.sleep(0.25)
+            time.sleep(0.25 if local else 0.8)  # the website is polled more gently than the local app
         except (urllib.error.URLError, OSError, ValueError):
-            hint = "is 'npm run dev' running?" if "127.0.0.1" in Link.url or "localhost" in Link.url else "check the link and your internet"
+            hint = "is 'npm run dev' running?" if local else "check the link and your internet"
             Link.status = "Waiting for VoiceCAD at %s (%s)" % (Link.url, hint)
             Link.key = ""
             time.sleep(1.0)
@@ -1147,7 +1274,15 @@ def _apply_timer():
         payload = Link.inbox.get_nowait()  # only the newest scene matters
     if payload is not None:
         try:
+            if Link.units_url != Link.url:  # first scene from this project: millimetres, and show its link
+                setup_units(bpy.context.scene)
+                Link.units_url = Link.url
+                if bpy.context.scene.voicecad_url != Link.url:
+                    bpy.context.scene.voicecad_url = Link.url
             apply_scene(payload)
+            if not Link.viewport_done and (payload.get("objects") or payload.get("previews")):
+                Link.viewport_done = True
+                show_materials_in_viewports()
             Link.applied_revision = payload["revision"]
             Link.status = "Connected — in sync (revision %d)" % payload["revision"]
         except Exception as exc:  # keep the link alive and show the problem in the panel
@@ -1164,8 +1299,13 @@ def _apply_timer():
     return 0.15
 
 
-def start(url):
+def start(url, follow=None):
+    """Start mirroring. url=None waits for the paired browser to open a project (auto mode)."""
     stop()
+    Link.following = bool(LINK_CODE and site_root()) if follow is None else follow
+    Link.viewport_done = False
+    Link.last_follow = 0.0
+    Link.units_url = None
     Link.url = url
     Link.key = ""
     Link.applied_revision = None
@@ -1198,6 +1338,11 @@ class VOICECAD_OT_connect(bpy.types.Operator):
     bl_description = "Mirror the VoiceCAD scene into this Blender scene (units are set to millimetres)"
 
     def execute(self, context):
+        if LINK_CODE and site_root():
+            # Paired with a browser: connect to whatever project it has open (falls back to the typed link).
+            typed = effective_url(context.scene.voicecad_url)
+            start(typed if typed and typed != LOCAL_URL else None, follow=True)
+            return {"FINISHED"}
         setup_units(context.scene)
         url = effective_url(context.scene.voicecad_url)
         if url != context.scene.voicecad_url:
@@ -1231,6 +1376,8 @@ class VOICECAD_PT_panel(bpy.types.Panel):
         else:
             layout.operator("voicecad.connect", icon="LINKED")
         layout.label(text=Link.status)
+        if LINK_CODE and site_root():
+            layout.label(text="Follows the project open in your browser", icon="LINKED")
         layout.label(text="Cyan wireframe = proposed, not applied")
         layout.separator()
         layout.label(text=TOOLS_LINE, icon="MODIFIER")
@@ -1247,6 +1394,15 @@ def register():
     bpy.types.Scene.voicecad_url = bpy.props.StringProperty(
         name="VoiceCAD backend", default=DEFAULT_URL,
         description="VoiceCAD scene link (https://…/s/<id>) or the local app (http://127.0.0.1:8787)")
+    if LINK_CODE and site_root():
+        # Paired with a browser: connect by itself shortly after Blender starts, and wait for a project to be opened.
+        bpy.app.timers.register(_auto_start, first_interval=2.0, persistent=True)
+
+
+def _auto_start():
+    if not Link.running:
+        start(None, follow=True)
+    return None  # run once
 
 
 def unregister():

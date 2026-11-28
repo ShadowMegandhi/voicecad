@@ -2,6 +2,8 @@
 // These are VISUAL finishes only. They carry no density, strength or thermal data, and nothing here
 // feeds a calculation: volume, area and dimensions never depend on the material.
 //
+import { DEFAULT_COLOR } from './colors';
+
 // One definition serves the website, the typed/voice commands, project files and the Blender payload.
 
 /** Procedural surface detail, drawn by src/materialLook.ts (web) and by shader nodes in Blender where supported. */
@@ -171,8 +173,8 @@ type Looked = { color: string; material?: string; appearance?: Appearance };
 
 /**
  * Everything needed to draw an object's surface.
- * Objects saved before `appearance` existed carry a material but an unrelated colour: for those the
- * preset's own colour is used, exactly as before. Once `appearance` is present the object's colour is the base colour.
+ * The object's colour is the base colour ("red metal stays red"). The one exception: an object that has a material
+ * but was never recoloured (still the default colour, no `appearance`) shows the preset's own colour.
  */
 export function resolveLook(o: Looked): ResolvedLook {
   const preset = materialPreset(o.material);
@@ -181,7 +183,7 @@ export function resolveLook(o: Looked): ResolvedLook {
   return {
     preset,
     label: preset?.label ?? 'Default',
-    color: preset && !a ? preset.color : o.color,
+    color: preset && !a && o.color.toLowerCase() === DEFAULT_COLOR ? preset.color : o.color,
     roughness: a?.roughness ?? preset?.roughness ?? DEFAULT_LOOK.roughness,
     metalness: a?.metalness ?? preset?.metalness ?? DEFAULT_LOOK.metalness,
     opacity: a?.opacity ?? preset?.opacity ?? 1,
