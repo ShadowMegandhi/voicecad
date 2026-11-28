@@ -150,9 +150,10 @@ export default function App() {
             ? <span className="pending-note">1 change awaiting confirmation</span>
             : <span className="ready-note">Ready</span>}
         </div>
-        <IntegrationStatus mcp={state.mcp} blender={state.blender} revision={state.revision} live={live} />
+        <IntegrationStatus mcp={state.mcp} blender={state.blender} ai={state.ai} revision={state.revision} live={live} />
       </footer>
 
+      {state.ai.busy && <div className="hud pending-hud ai-hud">Claude is drafting a design… nothing is applied until you confirm</div>}
       {adding && <ShapeLibrary initial={adding} onClose={() => setAdding(null)} />}
 
       <div className="toasts">
@@ -201,7 +202,7 @@ const ago = (t: number, now: number) => {
 };
 
 /** Real integration status, derived from heartbeats and tool calls sent by the MCP server process. */
-function IntegrationStatus({ mcp, blender, revision, live }: { mcp: McpStatus; blender: BlenderStatus; revision: number; live: boolean }) {
+function IntegrationStatus({ mcp, blender, ai, revision, live }: { mcp: McpStatus; blender: BlenderStatus; ai: { enabled: boolean; model: string | null; busy: boolean }; revision: number; live: boolean }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -226,6 +227,11 @@ function IntegrationStatus({ mcp, blender, revision, live }: { mcp: McpStatus; b
         {blender.connected
           ? <><b>Blender {blender.version ?? ''} linked</b> · {blender.appliedRevision === revision ? 'in sync' : 'syncing…'}</>
           : blender.lastSeenAt ? 'Blender link lost' : 'Blender not linked'}
+      </span>
+      <span className="divider" />
+      <span className={`dot ${ai.busy ? 'warn' : ai.enabled ? 'ok' : 'off'}`} />
+      <span title={ai.enabled ? `Free-form requests are drafted by ${ai.model} and always need confirmation` : 'Set ANTHROPIC_API_KEY and restart to enable'}>
+        {ai.busy ? <b>AI designing…</b> : ai.enabled ? 'AI designer on' : 'AI designer off'}
       </span>
       <span className="divider" />
       <span className={`dot ${live ? 'ok' : 'warn'}`} />

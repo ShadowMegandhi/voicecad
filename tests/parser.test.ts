@@ -37,8 +37,8 @@ describe('text parser', () => {
     expect(dimsOf('create a box named lid 100 by 50 by 20')).toEqual({ width: 100, depth: 50, height: 20 });
     expect(dimsOf('create a box width 100 mm height 20 mm depth 50 mm')).toEqual({ width: 100, height: 20, depth: 50 });
     expect(dimsOf('create a cylinder diameter 20 mm height 30 mm')).toEqual({ diameter: 20, height: 30 });
-    const s = new SceneStore();
-    expect(say(s, 'create a box 100 mm by 5 cm by 20 mm').ok).toBe(false);
+    // Mixed units are converted per value (main now allows one command to mix units).
+    expect(dimsOf('create a box 100 mm by 5 cm by 20 mm')).toEqual({ width: 100, depth: 50, height: 20 });
   });
 
   it('runs the full required demo script', () => {

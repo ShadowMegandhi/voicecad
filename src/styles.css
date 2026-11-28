@@ -407,3 +407,4 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.ai-hud { position: fixed; top: 60px; z-index: 40; color: var(--warn); border-color: rgba(242, 169, 59, 0.5); }

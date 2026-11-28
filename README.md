@@ -84,6 +84,39 @@ The add-on accepts only a fixed list of shapes and parameters over localhost. It
 code. (The public "MCP for Blender" project works by letting the AI execute arbitrary Python inside
 Blender; that would bypass PrecisionGuard, so VoiceCAD uses its own narrow bridge instead.)
 
+## Plain-language requests ("make me a desk")
+
+You do not have to describe parts. Three layers handle everyday requests, and all of them end in a
+PrecisionGuard proposal that lists every part and flags every size you did not state:
+
+1. **Desk / table (built in, no AI):** "Make me a desk, height 1 m, width 300 cm, depth 250 cm" builds a top
+   on four legs at exactly that overall size. Units can be mixed. Top and leg thickness are chosen
+   automatically unless you say them, and shown as *not stated by you*.
+2. **VoiceOS's own assistant** can compose any object from parts with the `create_assembly` tool. The backend
+   rejects the design if the parts do not add up to the overall size you stated.
+3. **AI designer (optional, Claude API):** free-form requests such as "make me a chair about 90 cm tall" or
+   "a bookshelf 2 m high with four shelves" are drafted by Claude with the current scene as context. The draft
+   is validated by the engine (and sent back to Claude with the error if it fails) before you see it.
+
+A finished design is a named group: "move the desk to x 2000", "delete the desk" act on all its parts, and
+one undo removes it.
+
+### Turning on the AI designer
+
+It needs an API key, and usage is billed to that key's account. Two kinds work:
+
+- an **OpenRouter** key (`sk-or-…`, from openrouter.ai/settings/keys) — Claude is reached through
+  OpenRouter's Anthropic-compatible endpoint; or
+- an **Anthropic** key (`sk-ant-…`, from console.anthropic.com).
+
+Copy `.env.example` to `.env` in this folder, paste the key after `OPENROUTER_API_KEY=` (or
+`ANTHROPIC_API_KEY=`), and restart `npm run dev`. The status bar should say **AI designer on**.
+`.env` is git-ignored — never commit a key or paste it into chat.
+
+Default model is Claude Opus 5.5 (override with `VOICECAD_AI_MODEL`; reasoning depth with
+`VOICECAD_AI_EFFORT` = low | medium | high). A draft takes roughly 15–20 seconds. Without a key the
+feature is off and everything else works as before.
+
 ## Scripts
 
 | Command | Purpose |
@@ -101,7 +134,7 @@ Blender; that would bypass PrecisionGuard, so VoiceCAD uses its own narrow bridg
 
 `voicecad_status`, `create_shape`, `modify_dimensions`, `select_object`, `move_object`, `rotate_object`,
 `set_color`, `delete_object`, `confirm_operation`, `cancel_operation`, `undo`, `redo`, `describe_scene`,
-plus `add_hole`, `remove_holes`, `place_on_top`, `duplicate_object`, `rename_object`, `reset_scene`.
+plus `design_object`, `create_table`, `create_assembly`, `add_hole`, `remove_holes`, `place_on_top`, `duplicate_object`, `rename_object`, `reset_scene`.
 
 All inputs use strict Zod schemas (unknown arguments are rejected). Tools only send structured commands
 to the backend — there is no code execution path.
@@ -146,7 +179,7 @@ to the backend — there is no code execution path.
 ## Implemented
 
 Voice (MCP), typed-text and manual input through one validated pipeline · two-stage PrecisionGuard with
-ghost preview, correction, confirm/cancel · live Blender mirror (add-on) · through-holes · monkey primitive · red pending-delete highlight · snapshot undo/redo · CAD-style
+ghost preview, correction, confirm/cancel · multi-part designs (desk/table template, assistant-composed assemblies, optional Claude AI designer) · live Blender mirror (add-on) · through-holes · monkey primitive · red pending-delete highlight · snapshot undo/redo · CAD-style
 dimension annotations (committed vs pending) · inspector with editable numeric inputs, volume and surface
 area · object tree and command history with source/outcome · camera presets and orientation gizmo ·
 approximate bounding-box overlap warnings · JSON and STL export · Rapid Mode · place-on-top, duplicate,
@@ -154,8 +187,14 @@ rename, reset.
 
 ## Known limitations
 
-- "Complex" shapes are limited to what is built in: the monkey works because Suzanne is a Blender primitive.
-  Arbitrary requests ("make a dragon") are rejected as unsupported shapes; nothing generates free-form models.
+- Designs are assemblies of boxes, cylinders and spheres. That covers furniture and blocky objects; organic
+  shapes ("make a dragon") come out as rough block approximations at best. The monkey works because Suzanne
+  is a Blender primitive.
+- The AI designer was tested live through OpenRouter (a chair request returned a valid 7-part design in about
+  18 s) and with a stand-in model for the retry and clarification paths. The direct-Anthropic-key path uses the
+  same code with a different client setup and was not run live.
+- AI-drafted and template designs include sizes nobody stated. They are listed for you to check, and such
+  designs always need confirmation, even in Rapid Mode.
 - Holes are round through-holes only: no blind holes, slots, or holes in spheres/monkeys, and no general
   Boolean operations between objects.
 - The Blender link is one-way and was verified with Blender's Python module (5.3) headlessly; the add-on's

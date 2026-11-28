@@ -3,12 +3,12 @@
 import { NAMED_COLORS } from '../shared/colors';
 import type { Command, DimKey, PendingOperation } from '../shared/types';
 import { SHAPE_ALIASES, SHAPE_DEFS } from '../shared/shapes';
-import { UNIT_PATTERN } from '../shared/units';
+import { UNIT_PATTERN, toMm } from '../shared/units';
 
 export type Parsed =
   | { kind: 'command'; command: Command }
   | { kind: 'confirm' | 'cancel' | 'undo' | 'redo' }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; message: string; unknown?: boolean };
 
 const SMALL: Record<string, number> = {
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
@@ -59,40 +59,30 @@ const DIM = `(${Object.keys(DIM_WORDS).join('|')})`;
 
 type Lengths = Partial<Record<DimKey | 'radius', number>> & { unit?: string };
 
-/** Extract every "<n> <unit> wide" / "width of <n> <unit>" pair. Mixed units are rejected. */
+const ADJ = '(wide|tall|high|deep|long|thick|across)';
+const NOUN = '(width|height|depth|length|thickness|diameter|radius)';
+
+/**
+ * Extract every dimension from phrases like "80 millimetres wide", "20 mm in diameter",
+ * "width of 300 cm", "height 1m". If any unit is given, every value is converted to millimetres
+ * here, so one command may mix units ("height 1 m, width 300 cm").
+ */
 function extractDims(s: string): { dims: Lengths; error?: string } {
+  const found: { key: DimKey | 'radius'; n: number; unit?: string }[] = [];
+  const take = (pattern: string, order: 'num-word' | 'word-num', text: string) =>
+    text.replace(new RegExp(pattern, 'g'), (...g: string[]) => {
+      const [n, unit, word] = order === 'num-word' ? [g[1], g[2], g[3] ?? g[4]] : [g[2], g[3], g[1]];
+      found.push({ key: DIM_WORDS[word], n: Number(n), unit });
+      return ' ';
+    });
+  // 1. "80 mm wide", "20 mm in diameter"   2. "width of 300 cm", "height 1m"   3. "20 mm diameter"
+  let rest = take(`${NUM}\\s*${UNIT}?\\s*(?:${ADJ}|in\\s+${NOUN})\\b`, 'num-word', s);
+  rest = take(`\\b${NOUN}\\s*(?:of|to|is|at)?\\s*${NUM}\\s*${UNIT}?(?![a-z])`, 'word-num', rest);
+  take(`${NUM}\\s*${UNIT}?\\s*${NOUN}\\b`, 'num-word', rest);
   const dims: Lengths = {};
-  const units = new Set<string>();
-  const put = (word: string, n: string, unit?: string) => {
-    dims[DIM_WORDS[word]] = Number(n);
-    if (unit) units.add(unit);
-  };
-  let rest = s;
-  // Adjective form is unambiguous: "80 millimetres wide", "20 mm in diameter"
-  rest = rest.replace(new RegExp(`${NUM}\\s*${UNIT}?\\s*(?:(wide|tall|high|deep|long|thick|across)|in\\s+(diameter|radius))\\b`, 'g'), (_m, n, u, adj, noun) => {
-    put(adj ?? noun, n, u);
-    return ' ';
-  });
-  // Noun forms: "width of 80 mm" (noun first) or "80 mm width" (number first). Whichever comes first in
-  // the text sets the reading, so "width 100 mm height 20 mm" is not read as "100 mm height".
-  const NOUN = '(width|height|depth|length|thickness|diameter|radius)';
-  const nounFirst = () => {
-    rest = rest.replace(new RegExp(`\\b${NOUN}\\s*(?:of|to|is|at)?\\s*${NUM}\\s*${UNIT}?(?![a-z])`, 'g'), (_m, w, n, u) => {
-      put(w, n, u);
-      return ' ';
-    });
-  };
-  const numberFirst = () => {
-    rest = rest.replace(new RegExp(`${NUM}\\s*${UNIT}?\\s*${NOUN}\\b`, 'g'), (_m, n, u, w) => {
-      put(w, n, u);
-      return ' ';
-    });
-  };
-  const firstNoun = rest.search(new RegExp(`\\b${NOUN}\\b`));
-  const firstNum = rest.search(/-?\d/);
-  if (firstNoun !== -1 && (firstNum === -1 || firstNoun < firstNum)) { nounFirst(); numberFirst(); } else { numberFirst(); nounFirst(); }
-  if (units.size > 1) return { dims, error: 'Please use a single unit per command.' };
-  if (units.size === 1) dims.unit = [...units][0];
+  const anyUnit = found.some((f) => f.unit);
+  for (const f of found) dims[f.key] = anyUnit ? toMm(f.n, f.unit) : f.n;
+  if (anyUnit) dims.unit = 'mm';
   return { dims };
 }
 
@@ -104,7 +94,7 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
   const n = normalize(input);
   const nameAt = n.search(/\s(?:named|called)\s/);
   const head = nameAt === -1 ? n : n.slice(0, nameAt);
-  const s = /^(?:create|add|make|new)\s/.test(n)
+  const s = /^(?:please )?(?:create|add|make|build|new|i want|i need|give me)\s/.test(n)
     ? SHAPE_ALIASES.reduce((t, [re, key]) => t.replace(re, key), head) + n.slice(head.length)
     : n;
   if (!s) return { kind: 'error', message: 'Type a command.' };
@@ -140,26 +130,30 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
   }
 
   // create a box named base plate 80 millimetres wide 50 millimetres deep and 10 millimetres tall
-  if ((m = /^(?:create|add|make|new)\s+(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|-?\d|(?:width|height|depth|length|thickness|diameter|radius)\s+(?:of\s+)?-?\d)|$)(.*)$/.exec(s))
+  if ((m = /^(?:please )?(?:create|add|make|build|new|i want|i need|give me)\s+(?:me )?(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|thats|which|about|around|roughly|approximately|-?\d|(?:width|height|depth|length|thickness|diameter|radius)\s+(?:of\s+)?-?\d)|$)(.*)$/.exec(s))
     && !/^(it|the)$/.test(m[1])) {
     let rest = m[3] ?? '';
-    // "100 by 50 by 20 mm" / "100 x 50 x 20" → width × depth × height (footprint, then thickness).
-    // PrecisionGuard reads the interpretation back before anything is applied.
+    // "100 by 50 by 20 mm" / "100 x 50 x 20" → width × depth × height (footprint, then thickness), for
+    // shapes with those three parameters. PrecisionGuard reads the interpretation back before anything is applied.
     const triple: Lengths = {};
-    const BY = '\\s*(?:by|x|×|\\*)\\s*';
     const boxLike = (SHAPE_DEFS as Record<string, { dims: readonly string[] }>)[m[1]]?.dims.includes('width');
+    const BY = '\\s*(?:by|x|×|\\*)\\s*';
     const t = boxLike ? new RegExp(`${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?${BY}${NUM}\\s*${UNIT}?(?![a-z])`).exec(rest) : null;
     if (t) {
-      const units = new Set([t[2], t[4], t[6]].filter(Boolean));
-      if (units.size > 1) return err('Please use a single unit per command.');
-      triple.width = Number(t[1]); triple.depth = Number(t[3]); triple.height = Number(t[5]);
-      if (units.size === 1) triple.unit = [...units][0];
+      const units = [t[2], t[4], t[6]];
+      const shared = units.filter(Boolean).at(-1); // "100 by 50 by 20 mm": one trailing unit covers all three
+      const mm = (v: string, u?: string) => (shared ? toMm(Number(v), u ?? shared) : Number(v));
+      triple.width = mm(t[1], units[0]); triple.depth = mm(t[3], units[1]); triple.height = mm(t[5], units[2]);
+      if (shared) triple.unit = 'mm';
       rest = rest.replace(t[0], ' ');
     }
-    const { dims, error } = extractDims(rest);
+    const { dims: named, error } = extractDims(rest);
     if (error) return err(error);
-    if (triple.unit && dims.unit && triple.unit !== dims.unit) return err('Please use a single unit per command.');
-    return cmd({ type: 'create', shape: m[1], name: m[2] ? clean(m[2]) : undefined, ...triple, ...dims });
+    const dims = { ...triple, ...named };
+    if (m[1] === 'desk' || m[1] === 'table') {
+      return cmd({ type: 'table', kind: m[1], name: m[2] ? clean(m[2]) : undefined, ...dims });
+    }
+    return cmd({ type: 'create', shape: m[1], name: m[2] ? clean(m[2]) : undefined, ...dims });
   }
 
   // actually make it 90 millimetres  → correct the single dimension of the pending proposal
@@ -221,8 +215,10 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     return cmd({ type: 'modify', target: name || undefined, ...dims });
   }
 
-  return err(
-    'Command not understood. Try: "create a box 80 by 50 by 10 mm", "create a box named base plate, 80 mm wide, 50 mm deep and 10 mm tall", '
+  return {
+    kind: 'error',
+    unknown: true,
+    message: 'Command not understood. Try: "create a box named base plate, 80 mm wide, 50 mm deep and 10 mm tall", '
     + '"change the base plate width to 100 mm", "move mounting boss to x 0 y 25 z 0", "confirm", "cancel", "undo".',
-  );
+  };
 }

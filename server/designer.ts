@@ -1,0 +1,144 @@
+// Optional AI designer: turns a plain-language request ("make me a chair about 90 cm tall")
+// into a multi-part design using the Claude API. Claude only DRAFTS: its output is a structured
+// list of parts that goes through the same backend validation and PrecisionGuard confirmation
+// as every other command. It cannot change the model on its own and never produces code.
+import Anthropic from '@anthropic-ai/sdk';
+import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
+import { z } from 'zod';
+import type { Command } from '../shared/types';
+
+// An OpenRouter key (sk-or-...) is also accepted: OpenRouter serves an Anthropic-compatible
+// Messages API at https://openrouter.ai/api, used here through the same Anthropic SDK.
+const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY
+  || (process.env.ANTHROPIC_API_KEY?.startsWith('sk-or-') ? process.env.ANTHROPIC_API_KEY : undefined);
+export const AI_PROVIDER = OPENROUTER_KEY ? 'OpenRouter' : 'Anthropic';
+export const AI_MODEL = process.env.VOICECAD_AI_MODEL ?? (OPENROUTER_KEY ? 'anthropic/claude-opus-5.5' : 'claude-opus-5-5');
+const EFFORT = (process.env.VOICECAD_AI_EFFORT ?? 'medium') as 'low' | 'medium' | 'high';
+const MAX_ATTEMPTS = 3;
+
+const num = z.number().nullable();
+const DesignSchema = z.object({
+  status: z.enum(['design', 'clarify']).describe('"clarify" only if the request cannot be built from boxes, cylinders and spheres, or is not a physical object.'),
+  clarification: z.string().describe('If status is "clarify": one short sentence telling the user what you need. Otherwise empty.'),
+  name: z.string().describe('Short lowercase name for the whole design, e.g. "chair".'),
+  parts: z.array(z.object({
+    name: z.string().describe('Short part name, e.g. "seat", "front left leg".'),
+    shape: z.enum(['box', 'cylinder', 'sphere']),
+    width: num.describe('Box only: size along X, mm.'),
+    height: num.describe('Box and cylinder: size along Y (up), mm.'),
+    depth: num.describe('Box only: size along Z, mm.'),
+    diameter: num.describe('Cylinder and sphere: diameter, mm.'),
+    x: z.number().describe('Centre X, mm.'),
+    y: z.number().describe('Centre Y, mm. The floor is Y = 0.'),
+    z: z.number().describe('Centre Z, mm.'),
+    rotation_x: z.number().describe('Degrees. 0 unless the part must be tilted or laid down.'),
+    rotation_y: z.number(),
+    rotation_z: z.number(),
+    color: z.string().nullable().describe('Optional colour name or #rrggbb.'),
+  })),
+  overall: z.object({ width: num, height: num, depth: num })
+    .describe('Overall sizes the USER explicitly stated, converted to mm. null for any they did not state.'),
+  assumptions: z.array(z.string()).describe('Every size or choice you made that the user did not state, e.g. "leg thickness 40 mm".'),
+});
+export type Design = z.infer<typeof DesignSchema>;
+
+const SYSTEM = `You are the design assistant inside VoiceCAD, a voice-controlled CAD tool. The user describes an object in plain words; you turn it into a small assembly of primitive parts. Your draft is shown to the user as a preview with every dimension listed, and nothing is built until they confirm, so be precise and be honest about what you assumed.
+
+Coordinate system and units
+- All numbers are millimetres. Convert whatever units the user used (1 cm = 10 mm, 1 m = 1000 mm, 1 inch = 25.4 mm).
+- X is width (left-right), Y is height (up), Z is depth (front-back). The floor is the plane Y = 0.
+- A part's x, y, z is its geometric centre. A box of height 40 resting on the floor has y = 20.
+- Parts are boxes (width, height, depth), cylinders (diameter, height; the axis runs along Y unless rotated) and spheres (diameter). Rotation is in degrees about X, Y, Z; rotation_z = 90 lays a cylinder along X, rotation_x = 90 lays it along Z.
+
+How to design
+- Build the object the way it is really made: a desk is a top on legs, a chair is a seat, legs and a backrest, a shelf is side panels with boards between them. Never answer with a single box for a real-world object.
+- Dimensions the user states are requirements. The outer bounding box of all parts must match each stated overall size exactly, and you report those stated sizes in "overall". The backend rejects the design if the parts do not add up, so do the arithmetic carefully: for each axis, lowest face and highest face of the whole assembly.
+- For anything the user did not state, choose realistic proportions for that kind of object and list each choice in "assumptions". If the user gave no sizes at all, use typical real-world sizes and say so.
+- The design must rest on the floor (lowest point at Y = 0) unless the user asks to place it on or relative to an existing object, in which case use the positions given in the current scene.
+- Parts must touch or slightly overlap their neighbours so the object is connected; nothing floats.
+- Keep it simple: use the fewest parts that make the object recognisable, normally under 15, never more than 40.
+- Give the design and its parts short, distinct, lowercase names. Do not reuse a name that already exists in the scene.
+- Centre the design at X = 0, Z = 0 unless that spot is occupied in the current scene; then place it beside what is there with a clear gap.
+
+If the request is not a physical object, or cannot reasonably be approximated with boxes, cylinders and spheres, set status to "clarify" and say in one short sentence what you need. Holes, cut-outs and curved free-form surfaces are not available to you; approximate or leave them out and mention it in the assumptions.`;
+
+/** Low-level call to the model. Injected so tests can run without the network or an API key. */
+export type Complete = (user: string) => Promise<Design>;
+
+export function claudeComplete(): Complete {
+  const finish = (r: { stop_reason: string | null; parsed_output: Design | null }): Design => {
+    if (r.stop_reason === 'refusal') throw new Error('Claude declined this request.');
+    if (r.stop_reason === 'max_tokens' || !r.parsed_output) throw new Error('Claude did not return a complete design.');
+    return r.parsed_output;
+  };
+  if (OPENROUTER_KEY) {
+    const client = new Anthropic({ baseURL: 'https://openrouter.ai/api', authToken: OPENROUTER_KEY, apiKey: null });
+    return async (user) => finish(await client.messages.parse({
+      model: AI_MODEL,
+      max_tokens: 16000,
+      output_config: { effort: EFFORT, format: zodOutputFormat(DesignSchema) },
+      system: SYSTEM,
+      messages: [{ role: 'user', content: user }],
+    }));
+  }
+  const client = new Anthropic(); // credentials come from ANTHROPIC_API_KEY / the environment
+  return async (user) => finish(await client.beta.messages.parse({
+    model: AI_MODEL,
+    max_tokens: 16000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort: EFFORT, format: betaZodOutputFormat(DesignSchema) },
+    system: SYSTEM,
+    messages: [{ role: 'user', content: user }],
+  }));
+}
+
+export function aiConfigured(): boolean {
+  return Boolean(OPENROUTER_KEY || process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+}
+
+export function toCommand(d: Design): Command {
+  const opt = (v: number | null) => (v === null ? undefined : v);
+  return {
+    type: 'assembly',
+    name: d.name,
+    unit: 'mm',
+    parts: d.parts.map((p) => ({
+      name: p.name, shape: p.shape,
+      width: opt(p.width), height: opt(p.height), depth: opt(p.depth), diameter: opt(p.diameter),
+      x: p.x, y: p.y, z: p.z,
+      rotation: { x: p.rotation_x, y: p.rotation_y, z: p.rotation_z },
+      color: p.color ?? undefined,
+    })),
+    overall: { width: opt(d.overall.width), height: opt(d.overall.height), depth: opt(d.overall.depth) },
+    assumptions: d.assumptions,
+  };
+}
+
+export type DesignResult = { kind: 'command'; command: Command; attempts: number } | { kind: 'clarify'; message: string };
+
+/**
+ * Ask the model for a design and check it against the engine's own validation (`check`).
+ * If validation fails, the exact error goes back to the model for another try.
+ */
+export async function design(
+  request: string, sceneDescription: string, check: (c: Command) => string | null, complete: Complete,
+): Promise<DesignResult> {
+  let prompt = `Current scene:\n${sceneDescription}\n\nUser request:\n${request}`;
+  let lastError = '';
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const draft = await complete(prompt);
+    if (draft.status === 'clarify') {
+      return { kind: 'clarify', message: draft.clarification.trim() || 'Please describe the object and its size.' };
+    }
+    const command = toCommand(draft);
+    const error = check(command);
+    if (!error) return { kind: 'command', command, attempts: attempt };
+    lastError = error;
+    prompt = `Current scene:\n${sceneDescription}\n\nUser request:\n${request}\n\n`
+      + `Your previous draft was rejected by the CAD engine's validation:\n${error}\n\n`
+      + `Previous draft:\n${JSON.stringify(draft)}\n\nReturn a corrected design.`;
+  }
+  throw new Error(`The AI draft failed validation ${MAX_ATTEMPTS} times (${lastError}). Try stating the sizes more explicitly.`);
+}

@@ -5,6 +5,7 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { aabbHalf, extents } from '../shared/geometry';
+import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { makeGeometry } from '../shared/stl';
 import type { CadObject, SceneState } from '../shared/types';
 import { fmt } from '../shared/units';
@@ -236,8 +237,9 @@ function CameraRig({ request, objects }: { request: ViewRequest; objects: CadObj
 export function Viewport({ state, showDims, view }: { state: SceneState; showDims: boolean; view: ViewRequest }) {
   const { objects, pending, selectedId } = state;
   const selected = objects.find((o) => o.id === selectedId);
-  const ghost = pending && pending.kind !== 'delete' ? pending.after : null;
-  const deletingAll = pending?.kind === 'reset';
+  const ghosts = ghostsOf(pending);
+  const ghost = pending?.items ? null : ghosts[0] ?? null; // single-object proposals get dimension lines
+  const deleting = deletingIdsOf(pending, objects);
   // Pending dimension lines only when the proposal creates the object or changes a dimension.
   const ghostDims = pending?.kind === 'create' || !!pending?.changes.some((c) => /^(Width|Height|Depth|Diameter)$/.test(c.label));
 
@@ -281,17 +283,17 @@ export function Viewport({ state, showDims, view }: { state: SceneState; showDim
           key={o.id}
           o={o}
           selected={o.id === selectedId}
-          deleting={deletingAll || (pending?.kind === 'delete' && pending.targetId === o.id)}
+          deleting={deleting.has(o.id)}
         />
       ))}
-      {ghost && <Ghost o={ghost} />}
+      {ghosts.map((g) => <Ghost key={g.id} o={g} />)}
       {ghost && pending?.before && ghost.holes.length > pending.before.holes.length && <HolePreview o={ghost} />}
 
       {showDims && selected && <Dimensions o={selected} pending={false} />}
       {showDims && ghost && ghostDims && <Dimensions o={ghost} pending />}
 
       <OrbitControls makeDefault target={[0, 10, 0]} enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI * 0.98} />
-      <CameraRig request={view} objects={ghost ? [...objects, ghost] : objects} />
+      <CameraRig request={view} objects={[...objects, ...ghosts]} />
       <GizmoHelper alignment="top-right" margin={[64, 64]}>
         <GizmoViewport axisColors={['#f87171', '#4ade80', '#60a5fa']} labelColor="#111316" />
       </GizmoHelper>
