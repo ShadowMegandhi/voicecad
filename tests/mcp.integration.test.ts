@@ -123,6 +123,21 @@ describe('MCP → backend → SSE', () => {
     expect((await tool('describe_scene')).text).toContain('width 80 mm, height 10 mm, depth 50 mm');
   });
 
+  it('voice can drill a hole and create a monkey (proposal first)', async () => {
+    const hole = await tool('add_hole', { target: 'base plate', diameter: 1, unit: 'cm', spoken_request: 'make a one centimetre hole in the base plate' });
+    expect(hole.isError).toBe(false);
+    await until(() => latest().pending?.after?.holes.length === 1);
+    expect(latest().objects[0].holes).toHaveLength(0);
+    await tool('confirm_operation');
+    await until(() => latest().objects[0].holes[0]?.diameter === 10);
+    expect((await tool('add_hole', { target: 'base plate' })).text).toContain('Please specify the hole diameter.');
+    expect((await tool('create_shape', { shape: 'monkey', name: 'suzanne' })).text).toContain('Please specify the height.');
+    expect((await tool('create_shape', { shape: 'monkey', name: 'suzanne', height: 40, x: 200 })).isError).toBe(false);
+    await until(() => latest().pending?.after?.shape === 'monkey');
+    await tool('cancel_operation');
+    await until(() => latest().pending === null);
+  });
+
   it('strict schemas reject unknown arguments and unsupported units', async () => {
     const a = await tool('create_shape', { shape: 'box', width: 1, height: 1, depth: 1, exec: 'rm -rf /' });
     expect(a.isError).toBe(true);

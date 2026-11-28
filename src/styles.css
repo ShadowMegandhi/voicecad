@@ -244,6 +244,14 @@ input[type='color'] { width: 26px; height: 20px; padding: 0; border: 1px solid v
 ::-webkit-scrollbar { width: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
 
+/* ---------- holes ---------- */
+.specs h3 .count { margin-left: 4px; }
+.hole-row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.hole-row .muted { margin-left: auto; font-size: 10.5px; }
+.hole-form { display: flex; gap: 5px; }
+.hole-form .num { flex: 1; }
+.hole-form .num input { text-align: left; }
+
 /* ---------- PrecisionGuard: keep Confirm / Cancel in view ---------- */
 .actions.sticky {
   position: sticky; bottom: 0; z-index: 1;

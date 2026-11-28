@@ -1,7 +1,7 @@
 // Shared domain types. All lengths are millimetres, all angles are degrees.
 
-export type Shape = 'box' | 'cylinder' | 'sphere';
-export const SHAPES: readonly Shape[] = ['box', 'cylinder', 'sphere'];
+export type Shape = 'box' | 'cylinder' | 'sphere' | 'monkey';
+export const SHAPES: readonly Shape[] = ['box', 'cylinder', 'sphere', 'monkey'];
 
 export type DimKey = 'width' | 'height' | 'depth' | 'diameter';
 export type Axis = 'x' | 'y' | 'z';
@@ -12,8 +12,16 @@ export interface Vec3 {
   z: number;
 }
 
-/** Parametric dimensions (mm). Box: width/height/depth. Cylinder: diameter/height. Sphere: diameter. */
+/** Parametric dimensions (mm). Box: width/height/depth. Cylinder: diameter/height. Sphere: diameter. Monkey: height. */
 export type Dimensions = Partial<Record<DimKey, number>>;
+
+/** A round through-hole. `axis` is the object's local axis the hole runs along. */
+export interface Hole {
+  diameter: number;
+  axis: Axis;
+  /** Hole centre relative to the object's centre, local mm. The component along `axis` is always 0. */
+  offset: Vec3;
+}
 
 export interface CadObject {
   id: string;
@@ -26,6 +34,8 @@ export interface CadObject {
   rotation: Vec3;
   /** #rrggbb */
   color: string;
+  /** Through-holes, all along the same local axis. */
+  holes: Hole[];
 }
 
 export type OperationKind = 'create' | 'modify' | 'move' | 'rotate' | 'delete' | 'reset';
@@ -70,6 +80,15 @@ export interface HistoryEntry {
   detail?: string;
 }
 
+export interface BlenderStatus {
+  /** True while the VoiceCAD Blender add-on is polling this backend. */
+  connected: boolean;
+  version: string | null;
+  lastSeenAt: number | null;
+  /** Scene revision Blender last reported as applied. */
+  appliedRevision: number | null;
+}
+
 export interface McpStatus {
   /** True while a VoiceCAD MCP server process is alive and heart-beating. */
   processAlive: boolean;
@@ -92,6 +111,7 @@ export interface SceneState {
   redoLabel: string | null;
   history: HistoryEntry[];
   mcp: McpStatus;
+  blender: BlenderStatus;
 }
 
 /** Structured commands — the single validated pipeline for voice, text and manual input. */
@@ -110,6 +130,8 @@ export type Command =
   | { type: 'move'; target?: string; x?: number; y?: number; z?: number; relative?: boolean; unit?: string }
   | { type: 'rotate'; target?: string; axis: string; angle: number; relative?: boolean }
   | { type: 'place_on_top'; target?: string; base: string }
+  | { type: 'hole'; target?: string; diameter?: number; radius?: number; unit?: string; axis?: string; x?: number; y?: number; z?: number }
+  | { type: 'remove_holes'; target?: string }
   | { type: 'duplicate'; target?: string; name?: string }
   | { type: 'delete'; target?: string }
   | { type: 'reset' }
