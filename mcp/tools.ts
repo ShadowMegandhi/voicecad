@@ -3,6 +3,7 @@
 // `BASE`, so the web UI and voice commands always share one authoritative scene.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { SHAPE_DEFS, SHAPES } from '../shared/shapes';
 import type { Command, CommandResult, SceneState } from '../shared/types';
 
 export function createVoicecadMcp(BASE: string, log: (...args: unknown[]) => void = () => undefined): McpServer {
@@ -102,12 +103,12 @@ server.registerTool('voicecad_status', {
 
 server.registerTool('create_shape', {
   description:
-    'Propose ONE primitive: a box, cylinder, sphere or monkey. Use this only when the user literally asks for that primitive. '
+    `Propose ONE primitive: ${SHAPES.join(', ')}. Use this only when the user literally asks for that primitive. `
     + 'For a real-world object (desk, table, chair, shelf, bracket, ...) use create_table or create_assembly instead — never substitute a plain box. Box needs width (X), height (Y, vertical) and depth (Z). '
     + 'Cylinder needs diameter or radius, plus height. Sphere needs diameter or radius. Monkey (Blender\'s Suzanne head) needs height. Only pass dimensions the user stated; '
     + 'missing ones are rejected, never guessed. The shape rests on the ground unless a position is given. Creates a pending preview that needs confirmation.',
   inputSchema: z.strictObject({
-    shape: z.enum(['box', 'cylinder', 'sphere', 'monkey']),
+    shape: z.enum(SHAPES as [string, ...string[]]).describe(SHAPES.map((k) => `${k}: ${SHAPE_DEFS[k].hint}`).join('; ')),
     name: z.string().min(1).max(60).optional().describe('Unique object name, e.g. "base plate".'),
     width: len('Box width along X.'),
     height: len('Box or cylinder height along Y (vertical). "tall"/"thick" mean height.'),
@@ -145,6 +146,22 @@ server.registerTool('select_object', {
   description: 'Select an object by its unique name or ID so later commands can refer to it. Takes effect immediately.',
   inputSchema: z.strictObject({ target: z.string().min(1).describe('Object name or ID.') }),
 }, ({ target: t }) => run('select_object', { type: 'select', target: t }));
+
+server.registerTool('scale_object', {
+  description:
+    'Propose resizing an object, or a whole design by its name, keeping its proportions ("make the desk bigger", "scale it by 20 percent", "resize the desk to 1400 mm wide"). '
+    + 'Every part and dimension is multiplied by the same factor; the base stays where it is. Give EITHER factor (1.2 = 20% bigger, 0.5 = half size) '
+    + 'OR exactly one overall size to reach. If the user did not say how much, ask them — do not pick a factor. Needs confirmation.',
+  inputSchema: z.strictObject({
+    target,
+    factor: z.number().optional().describe('Uniform scale factor, e.g. 1.2 for 20% bigger, 0.8 for 20% smaller.'),
+    width: len('Overall width (X) to reach, instead of a factor.'),
+    height: len('Overall height (Y) to reach, instead of a factor.'),
+    depth: len('Overall depth (Z) to reach, instead of a factor.'),
+    unit,
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('scale_object', { type: 'scale', ...rest }, spoken_request));
 
 server.registerTool('move_object', {
   description:

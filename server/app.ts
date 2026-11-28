@@ -9,7 +9,6 @@ import { SceneStore, type StoreEvent } from './store';
 
 const SOURCES: CommandSource[] = ['mcp', 'text', 'manual'];
 
-<<<<<<< Updated upstream
 /** Typical overall sizes (mm) offered — as listed assumptions — when a typed desk/table request omits them. */
 const TYPICAL = {
   desk: { width: 1200, height: 750, depth: 600 },
@@ -18,8 +17,6 @@ const TYPICAL = {
 /** A millimetre value expressed in the command's own unit, so it converts back to exactly that many mm. */
 const fromMm = (mm: number, unit: string | undefined) => mm / toMm(1, unit);
 
-export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean } = {}) {
-=======
 export interface ConnectOptions {
   /** Source of blender/voicecad_bridge.py, served pre-configured for this scene. */
   blenderAddon?: string;
@@ -30,7 +27,6 @@ export interface ConnectOptions {
 }
 
 export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean; connect?: ConnectOptions } = {}) {
->>>>>>> Stashed changes
   const app = express();
   // The AI designer is on only when a model backend is available (an API key, or one injected by tests).
   const complete = opts.complete ?? (aiConfigured() ? claudeComplete() : null);
