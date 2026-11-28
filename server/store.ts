@@ -1,5 +1,6 @@
 // Authoritative scene store + command engine.
 // Every mutation — voice (MCP), typed text or manual UI — goes through execute()/confirm().
+import { shapeDef } from '../shared/shapes';
 import { DEFAULT_COLOR, parseColor } from '../shared/colors';
 import { DIM_KEYS, aabbHalf, boxesOverlap, extents, holeLength, holeProblem, volume } from '../shared/geometry';
 import type {
@@ -266,12 +267,19 @@ export class SceneStore {
       if (provided.length === 0) {
         throw new CadError(`Please specify the new ${allowed.join(', ').replace(/, ([^,]*)$/, ' or $1')}.`);
       }
-      return { ...base, ...given };
+      return this.checked(shape, { ...base, ...given });
     }
     const missing = allowed.filter((k) => given[k] === undefined);
     if (missing.length) throw new CadError(`Please specify the ${list(missing)}.`);
     const dims: Dimensions = {};
     for (const k of allowed) dims[k] = given[k];
+    return this.checked(shape, dims);
+  }
+
+  /** Shape-specific rule between parameters (from the registry), e.g. a capsule's height vs diameter. */
+  private checked(shape: Shape, dims: Dimensions): Dimensions {
+    const problem = shapeDef(shape).check?.(dims);
+    if (problem) throw new CadError(problem);
     return dims;
   }
 
@@ -325,7 +333,7 @@ export class SceneStore {
       case 'create': {
         const shape = String(cmd.shape ?? '').trim().toLowerCase() as Shape;
         if (!SHAPES.includes(shape)) {
-          throw new CadError(`Unsupported shape "${cmd.shape}". Supported shapes: box, cylinder, sphere, monkey.`);
+          throw new CadError(`Unsupported shape "${cmd.shape}". Supported shapes: ${SHAPES.join(', ')}.`);
         }
         const dimensions = this.resolveDims(shape, cmd);
         const name = cmd.name?.trim() || this.uniqueName(`${cap(shape)} ${this.nextObject}`);

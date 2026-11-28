@@ -2,6 +2,7 @@
 // it is NOT how VoiceOS commands arrive (those are structured MCP tool calls).
 import { NAMED_COLORS } from '../shared/colors';
 import type { Command, DimKey, PendingOperation } from '../shared/types';
+import { SHAPE_ALIASES } from '../shared/shapes';
 import { UNIT_PATTERN } from '../shared/units';
 
 export type Parsed =
@@ -98,7 +99,8 @@ function extractDims(s: string): { dims: Lengths; error?: string } {
 const clean = (name: string) => name.replace(/^(the|a|an)\s+/, '').replace(/\s+(object|shape|part)$/, '').trim();
 
 export function parseCommand(input: string, pending: PendingOperation | null): Parsed {
-  const s = normalize(input);
+  // "hex prism" → "prism", "dome" → "hemisphere": multi-word shape names become registry keys.
+  const s = SHAPE_ALIASES.reduce((t, [re, key]) => t.replace(re, key), normalize(input));
   if (!s) return { kind: 'error', message: 'Type a command.' };
   const err = (message: string): Parsed => ({ kind: 'error', message });
   const cmd = (command: Command): Parsed => ({ kind: 'command', command });

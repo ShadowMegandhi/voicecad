@@ -37,6 +37,8 @@ from mathutils import Matrix, Vector
 
 COLLECTION = "VoiceCAD"
 PREVIEW_ID = "__preview__"
+# Shapes this add-on can build. Keep in step with `blender: true` in shared/shapes.ts.
+BLENDER_SHAPES = ("box", "cylinder", "sphere", "monkey", "cone", "pyramid", "wedge", "ellipsoid")
 SUZANNE_HEIGHT = 1.96875  # bounding-box height of bmesh's monkey, in Blender units
 CYAN = (0.13, 0.83, 0.93, 1.0)
 RED = (0.96, 0.25, 0.37, 1.0)
@@ -74,6 +76,10 @@ def extents(data):
     if shape == "monkey":
         k = d["height"] / SUZANNE_HEIGHT
         return {"x": 2.734375 * k, "y": d["height"], "z": 1.703125 * k}
+    if shape == "cone":
+        return {"x": d["diameter"], "y": d["height"], "z": d["diameter"]}
+    if shape in ("pyramid", "wedge", "ellipsoid"):
+        return {"x": d["width"], "y": d["height"], "z": d["depth"]}
     raise ValueError("Unsupported shape: %r" % shape)
 
 
@@ -94,10 +100,29 @@ def build_mesh(mesh, data):
         bmesh.ops.create_monkey(bm)
         k = d["height"] / SUZANNE_HEIGHT
         bmesh.ops.scale(bm, vec=(k, k, k), verts=bm.verts)
+    elif shape == "cone":
+        # NOT YET RUN IN BLENDER (added with the shape registry) - verify with scripts/verify-blender-bridge.py.
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=64, radius1=d["diameter"] / 2, radius2=0.0, depth=d["height"])
+    elif shape == "ellipsoid":
+        bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=0.5)
+        bmesh.ops.scale(bm, vec=(d["width"], d["depth"], d["height"]), verts=bm.verts)
+    elif shape in ("pyramid", "wedge"):
+        # Blender axes here: X = width, Y = depth, Z = height (same mapping as the box above).
+        x, y, z = d["width"] / 2, d["depth"] / 2, d["height"] / 2
+        if shape == "pyramid":
+            pts = [(-x, -y, -z), (x, -y, -z), (x, y, -z), (-x, y, -z), (0.0, 0.0, z)]
+            faces = [(0, 1, 2, 3), (0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)]
+        else:  # right-triangle profile in X/Z (tall side at -X), extruded along Y
+            pts = [(-x, -y, -z), (x, -y, -z), (-x, -y, z), (-x, y, -z), (x, y, -z), (-x, y, z)]
+            faces = [(0, 1, 2), (3, 5, 4), (0, 3, 4, 1), (0, 2, 5, 3), (1, 4, 5, 2)]
+        verts = [bm.verts.new(p) for p in pts]
+        for f in faces:
+            bm.faces.new([verts[i] for i in f])
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     else:
         bm.free()
         raise ValueError("Unsupported shape: %r" % shape)
-    smooth = shape in ("sphere", "monkey")
+    smooth = shape in ("sphere", "monkey", "ellipsoid")
     for face in bm.faces:
         face.smooth = smooth
     bm.to_mesh(mesh)
@@ -224,9 +249,11 @@ def apply_scene(payload, scene=None):
     existing = {o["voicecad_id"]: o for o in col.objects if "voicecad_id" in o}
     keep = set()
     for data in payload["objects"]:
+        if data["shape"] not in BLENDER_SHAPES:
+            continue  # web-only shape: skipped (and removed below if it was here), never substituted
         sync_object(col, existing, data)
         keep.add(data["id"])
-    if payload.get("preview"):
+    if payload.get("preview") and payload["preview"]["shape"] in BLENDER_SHAPES:
         sync_object(col, existing, payload["preview"], preview=True)
         keep.add(PREVIEW_ID)
     for oid, obj in existing.items():

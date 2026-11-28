@@ -1,7 +1,8 @@
 // Shared domain types. All lengths are millimetres, all angles are degrees.
 
-export type Shape = 'box' | 'cylinder' | 'sphere' | 'monkey';
-export const SHAPES: readonly Shape[] = ['box', 'cylinder', 'sphere', 'monkey'];
+import type { Shape } from './shapes';
+export type { Shape } from './shapes';
+export { SHAPES } from './shapes';
 
 export type DimKey = 'width' | 'height' | 'depth' | 'diameter';
 export type Axis = 'x' | 'y' | 'z';

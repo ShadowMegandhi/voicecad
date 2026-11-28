@@ -1,14 +1,18 @@
 import {
-  AlertTriangle, ArrowRight, Ban, Box, Check, Circle, CircleDot, Clock, Copy, Cylinder, Info, Plus, Replace, ShieldCheck, Smile, Trash2, X,
+  AlertTriangle, ArrowRight, Ban, Box, Check, Circle, CircleDot, Clock, Cone, Copy, Cylinder, Egg, Hexagon, Info, Pill, Plus, Pyramid, Replace, ShieldCheck, Smile, Sunrise, Trash2, TriangleRight, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DIM_KEYS, surfaceArea, volume } from '../shared/geometry';
 import type { CadObject, Change, Command, CommandSource, HistoryEntry, SceneState, Shape } from '../shared/types';
+import { SHAPE_DEFS } from '../shared/shapes';
 import { SHAPES } from '../shared/types';
 import { fmt } from '../shared/units';
 import { api } from './api';
 
-export const SHAPE_ICON: Record<Shape, typeof Box> = { box: Box, cylinder: Cylinder, sphere: Circle, monkey: Smile };
+export const SHAPE_ICON: Record<Shape, typeof Box> = {
+  box: Box, cylinder: Cylinder, sphere: Circle, cone: Cone, pyramid: Pyramid, wedge: TriangleRight, ellipsoid: Egg,
+  hemisphere: Sunrise, capsule: Pill, prism: Hexagon, monkey: Smile,
+};
 const STATUS_ICON: Record<HistoryEntry['status'], typeof Box> = {
   committed: Check, pending: Clock, cancelled: Ban, replaced: Replace, rejected: AlertTriangle, info: Info,
 };
@@ -325,8 +329,11 @@ function ObjectSpecs({ o, pending, rev }: { o: CadObject; pending: SceneState['p
           onBlur={() => (name.trim() && name !== o.name ? void send({ type: 'rename', target: o.id, name }) : setName(o.name))}
           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         />
-        <span className="meta">{o.shape} · {o.id}</span>
+        <span className="meta">{SHAPE_DEFS[o.shape].label} · {o.id}</span>
       </div>
+      {!SHAPE_DEFS[o.shape].blender && (
+        <p className="muted note"><Info size={12} /> Web only: this shape is not mirrored in Blender yet.</p>
+      )}
 
       <h3>Geometry</h3>
       <div className="nums">
@@ -401,9 +408,9 @@ function ObjectSpecs({ o, pending, rev }: { o: CadObject; pending: SceneState['p
       <h3>Calculated</h3>
       <dl>
         <dt>Volume</dt>
-        <dd>{v === null ? <span className="muted">free-form mesh — no exact formula</span> : <>{fmt(v)} mm³ <span className="muted">({fmt(v / 1000)} cm³)</span></>}</dd>
+        <dd>{v === null ? <span className="muted">no exact formula</span> : <>{fmt(v)} mm³ <span className="muted">({fmt(v / 1000)} cm³)</span></>}</dd>
         <dt>Surface area</dt>
-        <dd>{area === null ? <span className="muted">—</span> : `${fmt(area)} mm²`}</dd>
+        <dd>{area === null ? <span className="muted">no exact formula</span> : `${fmt(area)} mm²`}</dd>
       </dl>
 
       <div className="actions">

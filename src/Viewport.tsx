@@ -124,7 +124,7 @@ function Ghost({ o }: { o: CadObject }) {
         <meshBasicMaterial color={CYAN} transparent opacity={0.2} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
         <Edges threshold={20} color={CYAN} />
       </mesh>
-      {o.shape === 'sphere' && (
+      {(o.shape === 'sphere' || o.shape === 'ellipsoid' || o.shape === 'hemisphere' || o.shape === 'capsule') && (
         <mesh geometry={geometry} renderOrder={2}>
           <meshBasicMaterial color={CYAN} wireframe transparent opacity={0.18} depthWrite={false} />
         </mesh>
@@ -166,18 +166,19 @@ function Dimensions({ o, pending }: { o: CadObject; pending: boolean }) {
 
   // Each entry: dimension line from a to b, with extension lines back to the object at a0/b0.
   const dims: { key: string; label: string; a: P3; b: P3; a0: P3; b0: P3 }[] = [];
-  if (o.shape === 'box') {
+  // Lines are chosen from the shape's parameters, so every registered shape gets them.
+  if (d.width !== undefined) {
     dims.push(
       { key: 'w', label: `W ${fmt(d.width!)}`, a: [-hx, -hy, hz + g], b: [hx, -hy, hz + g], a0: [-hx, -hy, hz], b0: [hx, -hy, hz] },
       { key: 'd', label: `D ${fmt(d.depth!)}`, a: [hx + g, -hy, -hz], b: [hx + g, -hy, hz], a0: [hx, -hy, -hz], b0: [hx, -hy, hz] },
       { key: 'h', label: `H ${fmt(d.height!)}`, a: [-hx - g, -hy, hz], b: [-hx - g, hy, hz], a0: [-hx, -hy, hz], b0: [-hx, hy, hz] },
     );
-  } else if (o.shape === 'cylinder') {
+  } else if (d.diameter !== undefined && d.height !== undefined) {
     dims.push(
       { key: 'dia', label: `⌀ ${fmt(d.diameter!)}`, a: [-hx, hy + g, 0], b: [hx, hy + g, 0], a0: [-hx, hy, 0], b0: [hx, hy, 0] },
       { key: 'h', label: `H ${fmt(d.height!)}`, a: [hx + g, -hy, 0], b: [hx + g, hy, 0], a0: [hx, -hy, 0], b0: [hx, hy, 0] },
     );
-  } else if (o.shape === 'monkey') {
+  } else if (d.height !== undefined) {
     dims.push({ key: 'h', label: `H ${fmt(d.height!)}`, a: [hx + g, -hy, 0], b: [hx + g, hy, 0], a0: [0, -hy, 0], b0: [0, hy, 0] });
   } else {
     dims.push({ key: 'dia', label: `⌀ ${fmt(d.diameter!)}`, a: [-hx, hy + g, 0], b: [hx, hy + g, 0], a0: [-hx, 0, 0], b0: [hx, 0, 0] });
