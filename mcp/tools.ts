@@ -257,6 +257,23 @@ server.registerTool('design_object', {
   }
 });
 
+server.registerTool('draw_path', {
+  description:
+    'Propose a drawn line, wall, frame or outline on the ground: a list of points joined in order by straight segments that all share one line width and height. '
+    + 'Use it for "draw a line 500 mm long", "draw an L-shaped wall", "draw a rectangular frame". X is left-right, Z is front-back; a point further away has a smaller Z. '
+    + 'Work the points out from the lengths and angles the user gave. Set closed=true to join the last point back to the first. '
+    + 'Width and height are required and never guessed. It becomes one design made of ordinary parts, so it can be moved, resized or edited afterwards. Needs confirmation.',
+  inputSchema: z.strictObject({
+    name: z.string().min(1).max(60).optional().describe('Name for the whole line or path.'),
+    points: z.array(z.strictObject({ x: z.number(), z: z.number() })).min(2).max(21).describe('Points on the ground in order, in the given unit.'),
+    width: len('Line width (how thick the line is, seen from above).'),
+    height: len('Height of the line above the ground.'),
+    closed: z.boolean().optional().describe('true = also join the last point to the first.'),
+    unit,
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('draw_path', { type: 'path', ...rest }, spoken_request));
+
 server.registerTool('create_table', {
   description:
     'Propose a desk or table: a top on four legs, sized to the overall width (X), height (Y) and depth (Z) the user gave. '

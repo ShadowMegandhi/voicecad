@@ -1,12 +1,14 @@
 import {
   AlertTriangle, Box, ChevronDown, CornerDownLeft, Download, Info, Pencil, Plus, Redo2, Ruler, ShieldCheck, TerminalSquare, Undo2, X, Zap,
 } from 'lucide-react';
+import { PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { exportStl } from '../shared/stl';
 import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
 import { api, apiUrl, download, useScene } from './api';
 import { ConnectPanel } from './ConnectPanel';
 import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
+import { DrawPanel, type DrawState, addPoint, drawPoints, newDraw } from './Draw';
 import { ShapeLibrary } from './ShapeLibrary';
 import { Viewport, type ViewName, type ViewRequest } from './Viewport';
 
@@ -22,13 +24,14 @@ export default function App() {
   const [menu, setMenu] = useState<'add' | 'export' | null>(null);
   const [adding, setAdding] = useState<Shape | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [draw, setDraw] = useState<DrawState | null>(null);
   const [cmdText, setCmdText] = useState('');
   const cmdInput = useRef<HTMLInputElement>(null);
   const useExample = (text: string) => { setCmdText(text); cmdInput.current?.focus(); };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenu(null);
+      if (e.key === 'Escape') { setMenu(null); setDraw(null); }
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -85,6 +88,12 @@ export default function App() {
         <button className="tb" onClick={() => setAdding('box')} title="Open the shape library">
           <Plus size={15} /> <span className="lbl2">Add shape</span>
         </button>
+        <button
+          className={`tb toggle${draw ? ' on' : ''}`} title="Draw lines on the ground: click points or type lengths and angles"
+          onClick={() => { if (draw) return setDraw(null); setDraw(newDraw()); setView({ name: 'top', nonce: view.nonce + 1 }); }}
+        >
+          <PenLine size={15} /> <span className="lbl">Draw</span>
+        </button>
         <div className="sep" />
 
         <div className="seg" title="Camera views">
@@ -122,7 +131,12 @@ export default function App() {
       </aside>
 
       <main className="viewport">
-        <Viewport state={state} showDims={showDims} view={view} />
+        <Viewport
+          state={state} showDims={showDims} view={view}
+          draw={draw ? { points: drawPoints(draw), closed: draw.closed } : null}
+          onDrawPoint={(x, z) => setDraw((d) => (d ? addPoint(d, x, z) : d))}
+        />
+        {draw && <DrawPanel draw={draw} setDraw={setDraw} onClose={() => setDraw(null)} />}
         {state.pending && (
           <div className={`hud pending-hud${state.pending.kind === 'delete' || state.pending.kind === 'reset' ? ' danger' : ''}`}>
             <ShieldCheck size={13} />

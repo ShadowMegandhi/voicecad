@@ -479,6 +479,56 @@ export class SceneStore {
         ], assumptions);
       }
 
+      case 'path': {
+        // A drawn line / polyline. Angles are measured in the top view: 0° runs along +X, 90° runs away (−Z).
+        const raw = Array.isArray(cmd.points) ? cmd.points : [];
+        if (raw.length < 2) throw new CadError('A line needs at least two points.');
+        if (raw.length > 21) throw new CadError('A path can have at most 20 segments.');
+        const pts = raw.map((p, i) => ({
+          x: toMm(this.finite(p?.x, `Point ${i + 1} X`), cmd.unit), z: toMm(this.finite(p?.z, `Point ${i + 1} Z`), cmd.unit),
+        }));
+        const missing = (['width', 'height'] as const).filter((k) => cmd[k] === undefined || cmd[k] === null);
+        if (missing.length) throw new CadError(`Please specify the line ${list(missing)}.`);
+        const size = (k: 'width' | 'height') => {
+          const mm = toMm(this.finite(cmd[k], `Line ${k}`), cmd.unit);
+          if (mm <= 0) throw new CadError(`Line ${k} must be greater than 0 mm.`);
+          return mm;
+        };
+        const [lineWidth, height] = [size('width'), size('height')];
+        const closed = cmd.closed === true;
+        if (closed && pts.length < 3) throw new CadError('A closed shape needs at least three points.');
+        const r3 = (v: number) => Math.round(v * 1000) / 1000;
+        const ring = closed ? [...pts, pts[0]] : pts;
+        const base = { color: DEFAULT_COLOR, holes: [] };
+        const parts: Omit<CadObject, 'id' | 'group'>[] = [];
+        let total = 0;
+        for (let i = 0; i < ring.length - 1; i++) {
+          const [a, b] = [ring[i], ring[i + 1]];
+          const length = Math.hypot(b.x - a.x, b.z - a.z);
+          if (length < 1e-6) throw new CadError(`Segment ${i + 1} has no length: two points are in the same place.`);
+          total += length;
+          parts.push({
+            ...base, name: `segment ${i + 1}`, shape: 'box',
+            dimensions: { width: r3(length), height, depth: lineWidth },
+            position: { x: r3((a.x + b.x) / 2), y: height / 2, z: r3((a.z + b.z) / 2) },
+            rotation: { x: 0, y: r3((Math.atan2(-(b.z - a.z), b.x - a.x) * 180) / Math.PI), z: 0 },
+          });
+        }
+        // A round joint fills each corner so neighbouring segments meet cleanly at any angle.
+        const corners = closed ? pts : pts.slice(1, -1);
+        corners.forEach((p, i) => parts.push({
+          ...base, name: `joint ${i + 1}`, shape: 'cylinder', dimensions: { diameter: lineWidth, height },
+          position: { x: r3(p.x), y: height / 2, z: r3(p.z) }, rotation: { x: 0, y: 0, z: 0 },
+        }));
+        const kindWord = pts.length === 2 ? 'line' : closed ? 'outline' : 'path';
+        const op = this.assemblyOp(meta, kindWord, cmd.name?.trim() || this.uniqueGroupName(kindWord), parts, []);
+        op.changes.splice(1, 0, {
+          label: closed ? 'Outline' : 'Path', from: null,
+          to: `${ring.length - 1} segment${ring.length === 2 ? '' : 's'}, ${fmt(r3(total))} mm along the centre line, ${fmt(lineWidth)} mm wide, ${fmt(height)} mm tall`,
+        });
+        return op;
+      }
+
       case 'assembly': {
         const group = String(cmd.name ?? '').trim();
         if (!group) throw new CadError('Please give the design a name.');
@@ -838,7 +888,7 @@ export class SceneStore {
 
       const op = this.build(cmd, meta);
       if (cmd.type === 'create' || cmd.type === 'duplicate') this.nextObject++;
-      if (cmd.type === 'table' || cmd.type === 'assembly') this.nextObject += op.items!.length;
+      if (cmd.type === 'table' || cmd.type === 'assembly' || cmd.type === 'path') this.nextObject += op.items!.length;
 
       // Designs made of parts include sizes the user did not state, so they always need confirmation.
       const immediate = !this.precisionMode && op.kind !== 'delete' && op.kind !== 'reset' && !(op.kind === 'create' && op.items);
