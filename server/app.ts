@@ -154,7 +154,7 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
     // With a reference picture attached, "make a desk like this" / "build what's in the picture" is a job for the
     // AI designer (which sees the picture), not the deterministic desk/table template.
     const fromPicture = store.getState().reference !== null
-      && /\b(like (this|that|it|the (picture|photo|image|reference))|in the (picture|photo|image|reference)|from the (picture|photo|image|reference)|based on the (picture|photo|image|reference)|this (picture|photo|image)|the reference)\b/i.test(text);
+      && /\b(like (this|that|it|the (picture|photo|image|reference))|in the (picture|photo|image|reference)|from the (picture|photo|image|reference)|based on the (picture|photo|image|reference)|this (picture|photo|image)|the reference)\b|^(please )?(design|make|build|create|model|draw|generate)( me)? (this|that|it)\b/i.test(text);
     if (complete && text && (fromPicture || (parsed.kind === 'error' && parsed.unknown) || unknownShape || noSuchObject)) {
       return send(res, await designWithAi(text, meta));
     }

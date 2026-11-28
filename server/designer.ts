@@ -61,6 +61,7 @@ function within<T>(work: Promise<T>, ms: number, budget: number): Promise<T> {
 
 const num = z.number().nullable();
 const DesignSchema = z.object({
+  reference_seen: z.string().describe('ONLY when a reference picture is attached: 1–3 sentences saying exactly what the picture shows — the subject, its main parts, its pose, and the colour of each area (e.g. "A standing figure in a red and blue suit: red head, chest, forearms and boots; blue legs, upper arms and sides; black web lines; large white eye patches"). Write this BEFORE designing and build from it. Empty string when no picture is attached.'),
   status: z.enum(['design', 'clarify']).describe('"clarify" only if the request cannot be built from boxes, cylinders and spheres, or is not a physical object.'),
   clarification: z.string().describe('If status is "clarify": one short sentence telling the user what you need. Otherwise empty.'),
   name: z.string().describe('Short lowercase name for the whole design, e.g. "chair".'),
@@ -77,13 +78,14 @@ const DesignSchema = z.object({
     rotation_x: z.number().describe('Degrees. 0 unless the part must be tilted or laid down.'),
     rotation_y: z.number(),
     rotation_z: z.number(),
-    color: z.string().nullable().describe('Optional colour name or #rrggbb.'),
+    color: z.string().nullable().describe('#rrggbb. With a reference picture: REQUIRED for every part — the colour of that area in the picture. Without a picture: the natural colour of the part if the user named one or it matters, else null.'),
   })),
   overall: z.object({ width: num, height: num, depth: num })
     .describe('Overall sizes the USER explicitly stated, converted to mm. null for any they did not state.'),
   assumptions: z.array(z.string()).describe('Every size or choice you made that the user did not state, e.g. "leg thickness 40 mm".'),
 });
-export type Design = z.infer<typeof DesignSchema>;
+// reference_seen is optional here so hand-written drafts (tests, older callers) stay valid; the model always returns it.
+export type Design = Omit<z.infer<typeof DesignSchema>, 'reference_seen'> & { reference_seen?: string };
 
 const SYSTEM = `You are the design assistant inside VoiceCAD, a voice-controlled CAD tool. The user describes an object in plain words; you turn it into a small assembly of primitive parts. Your draft is shown to the user as a preview with every dimension listed, and nothing is built until they confirm, so be precise and be honest about what you assumed.
 
@@ -172,7 +174,8 @@ export function toCommand(d: Design): Command {
       color: p.color ?? undefined,
     })),
     overall: { width: opt(d.overall.width), height: opt(d.overall.height), depth: opt(d.overall.depth) },
-    assumptions: d.assumptions,
+    // Lead with what Claude saw in the picture, so the user can tell at a glance whether it read it correctly.
+    assumptions: [...(d.reference_seen?.trim() ? [`from your reference picture I see: ${d.reference_seen.trim().slice(0, 400)}`] : []), ...d.assumptions],
   };
 }
 
@@ -188,10 +191,21 @@ export async function design(
 ): Promise<DesignResult> {
   const deadline = Date.now() + budgetMs;
   const refNote = image
-    ? '\n\nReference picture: the user attached the image above for this project. Use it for the object\'s parts, '
-      + 'proportions and style. Sizes the user states always win. Any size you estimate from the picture must be listed '
-      + 'in assumptions (e.g. "seat height ~450 mm, estimated from the reference picture"). If the request is unrelated '
-      + 'to the picture, ignore the picture.'
+    ? '\n\nREFERENCE PICTURE — the user attached the image above and expects the design to look like it. '
+      + 'Words like "this", "that", "it", "the picture" in the request mean the subject of the picture.\n'
+      + '1. Look first. Fill reference_seen with what the picture actually shows: subject, main parts, pose, and the colour of each area.\n'
+      + '2. Build THAT subject, not a generic object. Match its silhouette and proportions: measure parts against each other in the picture '
+      + '(e.g. head about 1/7 of the height, legs about half) and keep those ratios.\n'
+      + '3. Colours come from the picture. Give EVERY part the #rrggbb colour of that area in the picture. Never leave parts grey or default '
+      + 'when the picture shows a colour. Where an area has two colours (a red chest with blue sides), split it into separate parts so both colours appear.\n'
+      + '4. For this, detail beats simplicity: use as many parts as the likeness needs (20–40 is normal for a character, vehicle or detailed product). '
+      + 'Use spheres, ellipsoids, capsules, cones and rotated parts for rounded or organic forms rather than only boxes. Add the features that make '
+      + 'it recognisable (eyes, emblem, belt, wheels, handles…) as small coloured parts placed on the surface.\n'
+      + '5. Sizes the user states always win. If they gave no size, choose a sensible overall size for that kind of thing and say so. '
+      + 'List every size estimated from the picture in assumptions.\n'
+      + '6. Be honest about limits in assumptions: you can only place solid primitive parts, so fine patterns, faces, logos, fabric and '
+      + 'free-form curves are approximated or left out — say which.\n'
+      + 'Only if the request is clearly about something unrelated to the picture, ignore the picture and leave reference_seen empty.'
     : '';
   let prompt = `Current scene:\n${sceneDescription}\n\nUser request:\n${request}${refNote}`;
   let lastError = '';
