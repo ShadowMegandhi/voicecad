@@ -486,3 +486,14 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .leave-warn { display: flex; gap: 6px; align-items: flex-start; margin: 0; padding: 7px 9px; border: 1px solid var(--warn, #e0a33a); border-radius: 6px; color: var(--text); font-size: var(--fs-sm); }
 .leave-warn svg { flex: none; margin-top: 2px; color: var(--warn, #e0a33a); }
 .dialog.leave .actions .btn.primary { flex: none; }
+
+/* Grouped-part banner in the inspector: makes ungrouping discoverable from any selected part. */
+.group-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 8px; padding: 6px 8px; border: 1px solid var(--line, #2a2f36); border-radius: 6px; font-size: 12px; }
+.group-banner > span { flex: 1 1 auto; min-width: 0; }
+.group-banner .btn { padding: 2px 8px; font-size: 11px; }
+
+/* Box selection (hold L and drag in the viewport). */
+.viewport-wrap { position: absolute; inset: 0; }
+.viewport-wrap.box-mode { cursor: crosshair; }
+.marquee { position: absolute; border: 1px dashed #e8edf2; background: rgba(232, 237, 242, 0.08); pointer-events: none; z-index: 5; }
+.box-hint { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 6; pointer-events: none; padding: 4px 10px; border-radius: 4px; background: rgba(17,19,22,.92); border: 1px solid #5b6572; color: #e8edf2; font-size: 12px; }

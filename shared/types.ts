@@ -217,7 +217,8 @@ export type Command =
   | { type: 'hole'; target?: string; diameter?: number; radius?: number; unit?: string; axis?: string; x?: number; y?: number; z?: number }
   | { type: 'remove_holes'; target?: string }
   | { type: 'duplicate'; target?: string; name?: string }
-  | { type: 'delete'; target?: string }
+  /** `targets` deletes several objects (or designs) as one proposal, e.g. a box selection. */
+  | { type: 'delete'; target?: string; targets?: string[] }
   /** Resize an object or a whole design uniformly: by `factor`, or to ONE stated overall size. */
   | { type: 'scale'; target?: string; factor?: number; width?: number; height?: number; depth?: number; unit?: string; assumed?: string }
   /**
@@ -233,7 +234,7 @@ export type Command =
   | { type: 'finish'; target?: string; bevel?: number; smooth?: number; unit?: string }
   | { type: 'rename'; target?: string; name: string }
   /** `add` toggles the object in the current selection instead of replacing it. A design name selects all its parts. */
-  | { type: 'select'; target: string | null; add?: boolean }
+  | { type: 'select'; target: string | null; add?: boolean; targets?: string[] }
   /** Put objects (default: the current selection) into a named group. Nothing moves. */
   | { type: 'group'; name?: string; targets?: string[] }
   /** Dissolve a group by name, or take one object out of its group. Nothing moves. */

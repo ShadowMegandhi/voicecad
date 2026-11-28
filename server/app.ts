@@ -213,8 +213,9 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
     send(res, store.cancel(metaOf(req), (req.body as { operationId?: string } | undefined)?.operationId));
   });
   app.post('/api/select', (req, res) => {
-    const body = (req.body ?? {}) as { target?: string | null; add?: unknown };
-    send(res, store.execute({ type: 'select', target: body.target ?? null, add: body.add === true }, metaOf(req)));
+    const body = (req.body ?? {}) as { target?: string | null; add?: unknown; targets?: unknown };
+    const targets = Array.isArray(body.targets) ? body.targets.filter((t): t is string => typeof t === 'string').slice(0, 1000) : undefined;
+    send(res, store.execute({ type: 'select', target: body.target ?? null, add: body.add === true, targets }, metaOf(req)));
   });
   app.post('/api/undo', (req, res) => send(res, store.undo(metaOf(req))));
   app.post('/api/redo', (req, res) => send(res, store.redo(metaOf(req))));

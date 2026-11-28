@@ -2,7 +2,7 @@
 // state, plus the PrecisionGuard ghost preview for the pending operation.
 import { Edges, GizmoHelper, GizmoViewport, Grid, Line, OrbitControls, Outlines } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { aabbHalf, extents } from '../shared/geometry';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
@@ -12,6 +12,7 @@ import type { CadObject, SceneState } from '../shared/types';
 import { fmt } from '../shared/units';
 import { MATERIAL_LOOK, needsBlenderMesh } from '../shared/finish';
 import { API_BASE, api, apiUrl } from './api';
+import { screenBounds } from './boxSelect';
 
 const DEG = Math.PI / 180;
 // Cyan is reserved for PROPOSED geometry; committed selection is silver.
@@ -307,6 +308,37 @@ function CameraRig({ request, objects }: { request: ViewRequest; objects: CadObj
   return null;
 }
 
+/** Hands the live camera to the DOM layer so box selection can project objects to the screen. */
+function CameraProbe({ out }: { out: React.MutableRefObject<THREE.Camera | null> }) {
+  const camera = useThree((s) => s.camera);
+  out.current = camera;
+  return null;
+}
+
+/** Key held for box selection (like Blender's box select, but hold-to-use). */
+const BOX_KEY = 'l';
+
+/** True while the box-select key is held (ignored while typing in a field). */
+function useHeldKey(key: string) {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    const typing = (t: EventTarget | null) => {
+      const el = t as HTMLElement | null;
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    };
+    const down = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === key && !e.ctrlKey && !e.metaKey && !e.altKey && !typing(e.target)) setHeld(true);
+    };
+    const up = (e: KeyboardEvent) => { if (e.key.toLowerCase() === key) setHeld(false); };
+    const reset = () => setHeld(false);
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', reset);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', reset); };
+  }, [key]);
+  return held;
+}
+
 /** Draft of a drawn path: silver dashed centre line with a length label per segment. Not geometry yet. */
 function DrawLayer({ points, closed, onPoint }: { points: [number, number][]; closed: boolean; onPoint: (x: number, z: number) => void }) {
   const [hover, setHover] = useState<[number, number] | null>(null);
@@ -359,7 +391,48 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
   // Pending dimension lines only when the proposal creates the object or changes a dimension.
   const ghostDims = pending?.kind === 'create' || !!pending?.changes.some((c) => /^(Width|Height|Depth|Diameter)$/.test(c.label));
 
+  const boxKey = useHeldKey(BOX_KEY);
+  const cameraRef = useRef<THREE.Camera | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number; add: boolean } | null>(null);
+  const boxMode = (boxKey || !!drag) && !draw;
+
+  const local = (e: React.PointerEvent) => {
+    const r = wrapRef.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const finishBox = () => {
+    const d = drag;
+    setDrag(null);
+    const cam = cameraRef.current, el = wrapRef.current;
+    if (!d || !cam || !el) return;
+    const [x0, x1] = [Math.min(d.x0, d.x1), Math.max(d.x0, d.x1)];
+    const [y0, y1] = [Math.min(d.y0, d.y1), Math.max(d.y0, d.y1)];
+    if (x1 - x0 < 4 && y1 - y0 < 4) return; // a click, not a box
+    // Any object whose on-screen bounds touch the box is selected.
+    const hits = objects.filter((o) => {
+      const b = screenBounds(o, cam, el.clientWidth, el.clientHeight);
+      return b && b.maxX >= x0 && b.minX <= x1 && b.maxY >= y0 && b.minY <= y1;
+    }).map((o) => o.id);
+    void api.selectMany(hits, d.add);
+  };
+
   return (
+    <div ref={wrapRef} className={`viewport-wrap${boxMode ? ' box-mode' : ''}`}>
+    {boxMode && (
+      // Captures the drag while L is held, so the camera does not orbit.
+      <div
+        style={{ position: 'absolute', inset: 0, zIndex: 4 }}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const p = local(e); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y, add: e.shiftKey || e.metaKey || e.ctrlKey }); }}
+        onPointerMove={(e) => { if (!drag) return; const p = local(e); setDrag({ ...drag, x1: p.x, y1: p.y }); }}
+        onPointerUp={finishBox}
+        onPointerCancel={() => setDrag(null)}
+      />
+    )}
+    {boxMode && <div className="box-hint">Box select: drag to highlight objects · Shift adds to the selection</div>}
+    {drag && (
+      <div className="marquee" style={{ left: Math.min(drag.x0, drag.x1), top: Math.min(drag.y0, drag.y1), width: Math.abs(drag.x1 - drag.x0), height: Math.abs(drag.y1 - drag.y0) }} />
+    )}
     <Canvas
       shadows
       dpr={[1, 2]}
@@ -412,11 +485,13 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
 
       {draw && onDrawPoint && <DrawLayer points={draw.points} closed={draw.closed} onPoint={onDrawPoint} />}
 
-      <OrbitControls makeDefault target={[0, 10, 0]} enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI * 0.98} />
+      <CameraProbe out={cameraRef} />
+      <OrbitControls enabled={!boxMode} makeDefault target={[0, 10, 0]} enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI * 0.98} />
       <CameraRig request={view} objects={[...objects, ...ghosts]} />
       <GizmoHelper alignment="top-right" margin={[64, 64]}>
         <GizmoViewport axisColors={['#f87171', '#4ade80', '#60a5fa']} labelColor="#111316" />
       </GizmoHelper>
     </Canvas>
+    </div>
   );
 }

@@ -456,6 +456,14 @@ function ObjectSpecs({ o, pending, rev, blenderConnected, hasBlenderMesh }: {
         />
         <span className="meta">{SHAPE_DEFS[o.shape].label} · {o.id}</span>
       </div>
+      {o.group && (
+        <div className="group-banner">
+          <Folder size={13} /> <span>Part of <b>{o.group}</b></span>
+          <button className="btn" onClick={() => void api.select(o.group!)} title="Select every part of this group">Select group</button>
+          <button className="btn" onClick={() => void send({ type: 'ungroup', target: o.id })} title="Take only this part out of the group; nothing moves">Remove from group</button>
+          <button className="btn" onClick={() => void send({ type: 'ungroup', target: o.group! })} title="Dissolve the whole group; nothing moves"><Ungroup size={13} /> Ungroup all</button>
+        </div>
+      )}
       {!SHAPE_DEFS[o.shape].blender && (
         <p className="muted note"><Info size={12} /> Web only: this shape is not mirrored in Blender yet.</p>
       )}

@@ -1,10 +1,10 @@
 import {
-  AlertTriangle, Box, ChevronDown, CornerDownLeft, Download, Info, Pencil, Plus, Redo2, Ruler, ShieldCheck, TerminalSquare, Undo2, X, Zap,
+  AlertTriangle, Box, ChevronDown, CornerDownLeft, Download, Group, Info, Pencil, Plus, Redo2, Ruler, ShieldCheck, TerminalSquare, Trash2, Undo2, Ungroup, X, Zap,
 } from 'lucide-react';
 import { PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { exportStl } from '../shared/stl';
-import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
+import type { BlenderStatus, McpStatus, SceneState, Shape } from '../shared/types';
 import { BLENDER_EXPORT_FORMATS } from '../shared/types';
 import { API_BASE, api, apiUrl, download, useScene } from './api';
 import { currentProjectId, renameProject, upsertProject } from './projects';
@@ -15,6 +15,32 @@ import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
 import { DrawPanel, type DrawState, addPoint, drawPoints, newDraw } from './Draw';
 import { ShapeLibrary } from './ShapeLibrary';
 import { Viewport, type ViewName, type ViewRequest } from './Viewport';
+
+/** Is the keyboard focus somewhere that types text (so Delete/Backspace must not delete objects)? */
+const typingIn = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+};
+
+/** What the current selection is, for the toolbar and the Delete key. */
+function selectionInfo(state: SceneState) {
+  const ids = state.selectedIds ?? (state.selectedId ? [state.selectedId] : []);
+  const sel = state.objects.filter((o) => ids.includes(o.id));
+  const groups = [...new Set(sel.map((o) => o.group).filter((g): g is string => !!g))];
+  const wholeGroup = groups.length === 1 && sel.length === state.objects.filter((o) => o.group === groups[0]).length && sel.every((o) => o.group === groups[0])
+    ? groups[0] : null;
+  return { sel, groups, wholeGroup };
+}
+
+/** Propose deleting the selection (PrecisionGuard still asks for confirmation). */
+function deleteSelection(state: SceneState, notify: (level: 'error' | 'warn' | 'info', m: string) => void) {
+  const { sel, wholeGroup } = selectionInfo(state);
+  if (state.pending) return notify('warn', 'Confirm or cancel the pending change first.');
+  if (sel.length === 0) return notify('info', 'Select something to delete first.');
+  if (wholeGroup) return void api.command({ type: 'delete', target: wholeGroup });
+  if (sel.length === 1) return void api.command({ type: 'delete', target: sel[0].id });
+  void api.command({ type: 'delete', targets: sel.map((o) => o.id) });
+}
 
 const VIEWS: { name: ViewName; label: string }[] = [
   { name: 'iso', label: 'Iso' }, { name: 'front', label: 'Front' }, { name: 'top', label: 'Top' }, { name: 'right', label: 'Right' },
@@ -68,6 +94,8 @@ export default function App() {
     }
   };
 
+  const stateRef = useRef(state);
+  stateRef.current = state;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { setMenu(null); setDraw(null); }
@@ -76,7 +104,13 @@ export default function App() {
         e.preventDefault();
         void api.command(e.shiftKey ? { type: 'ungroup' } : { type: 'group' });
       }
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      if (typingIn(e.target)) return;
+      // Delete, and Backspace — the key labelled "delete" on Mac and many laptop keyboards.
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        if (stateRef.current) deleteSelection(stateRef.current, notify);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         void (e.shiftKey ? api.redo() : api.undo());
@@ -88,6 +122,7 @@ export default function App() {
 
   if (!state) return <div className="boot">Connecting to the VoiceCAD backend…</div>;
 
+  const sel = selectionInfo(state);
   const slug = project.trim().replace(/[^\w-]+/g, '-').toLowerCase() || 'voicecad';
   const exportJson = async () => {
     const data = await (await fetch(apiUrl('/api/export/json'))).json();
@@ -162,6 +197,27 @@ export default function App() {
           onClick={() => { if (draw) return setDraw(null); setDraw(newDraw()); setView({ name: 'top', nonce: view.nonce + 1 }); }}
         >
           <PenLine size={15} /> <span className="lbl">Draw</span>
+        </button>
+        <div className="sep" />
+
+        <button
+          className="tb" disabled={sel.sel.length < 2 || !!state.pending} onClick={() => void api.command({ type: 'group' })}
+          title={sel.sel.length < 2 ? 'Group: select two or more objects first (shift-click, or hold L and drag a box)' : `Group the ${sel.sel.length} selected objects (Ctrl/Cmd+G)`}
+        >
+          <Group size={15} /> <span className="lbl">Group</span>
+        </button>
+        <button
+          className="tb" disabled={sel.groups.length !== 1 || !!state.pending}
+          onClick={() => void api.command({ type: 'ungroup', target: sel.groups[0] })}
+          title={sel.groups.length === 1 ? `Ungroup "${sel.groups[0]}": keep every part where it is (Ctrl/Cmd+Shift+G)` : sel.groups.length > 1 ? 'Ungroup: the selection spans several groups — select parts of one group' : 'Ungroup: select a grouped object or design first'}
+        >
+          <Ungroup size={15} /> <span className="lbl">Ungroup</span>
+        </button>
+        <button
+          className="tb" disabled={sel.sel.length === 0 || !!state.pending} onClick={() => deleteSelection(state, notify)}
+          title={sel.sel.length ? 'Delete the selection (Delete / Backspace) — asks for confirmation' : 'Delete: select something first'}
+        >
+          <Trash2 size={15} /> <span className="lbl">Delete</span>
         </button>
         <div className="sep" />
 
