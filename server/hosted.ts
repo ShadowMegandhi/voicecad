@@ -5,8 +5,15 @@
 // Local `npm run dev` does not use this file.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import blenderAddon from '../blender/voicecad_bridge.py'; // bundled as text (scripts/build-vercel.mjs)
+import { createVoicecadMcp } from '../mcp/tools';
 import { createApp } from './app';
 import { SceneStore, type StoreEvent } from './store';
+
+const URL_CLIENT = 'voiceos (url)';
+/** A URL-connected VoiceOS has no long-lived process to heartbeat; count it as linked for this long after its last call. */
+const URL_LINK_MS = 30 * 60_000;
 
 const SESSION_RE = /^[a-z0-9]{6,32}$/;
 const SCENE_TTL_S = 60 * 60 * 24 * 14; // scenes expire after 14 days without changes
@@ -109,7 +116,7 @@ function json(res: ServerResponse, status: number, body: unknown) {
 
 /** Run the regular Express app on one loaded scene and wait until the response is finished. */
 function runApp(store: SceneStore, req: IncomingMessage, res: ServerResponse): Promise<StoreEvent[]> {
-  const { app } = createApp(store, { tick: false });
+  const { app } = createApp(store, { tick: false, connect: { blenderAddon, mcpOverUrl: true } });
   // Error/warning pop-ups normally travel over the live stream; collect them so streamEvents can deliver them.
   const notices: StoreEvent[] = [];
   const unsubscribe = store.subscribe((e) => { if (e.type === 'notice') notices.push(e); });
@@ -144,11 +151,47 @@ async function streamEvents(sid: string, req: IncomingMessage, res: ServerRespon
     if (raw !== last || Date.now() - lastTick > 3000) {
       last = raw;
       lastTick = Date.now();
-      res.write(`data: ${JSON.stringify({ type: 'state', state: { ...store.getState(), ai } })}\n\n`);
+      const state = store.getState();
+      const seen = state.mcp.lastHeartbeatAt;
+      if (state.mcp.clientName === URL_CLIENT && seen && Date.now() - seen < URL_LINK_MS) state.mcp.processAlive = true;
+      res.write(`data: ${JSON.stringify({ type: 'state', state: { ...state, ai } })}\n\n`);
     }
     await sleep(EVENTS_POLL_MS);
   }
   res.end();
+}
+
+function readBody(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > 1_000_000) reject(new Error('Request too large'));
+      else chunks.push(c);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      try { resolve(text ? JSON.parse(text) : undefined); } catch { reject(new Error('Invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+/** VoiceOS by URL: a stateless MCP endpoint per scene. Its tools call this scene's own API. */
+async function handleMcp(sid: string, base: string, req: IncomingMessage, res: ServerResponse) {
+  await withLock(sid, async () => {
+    const { store, raw } = await loadStore(sid);
+    store.mcpHeartbeat(URL_CLIENT);
+    const next = store.serialize();
+    if (next !== raw) await kv.set(sceneKey(sid), next, SCENE_TTL_S);
+  });
+  const body = req.method === 'POST' ? await readBody(req) : undefined;
+  const server = createVoicecadMcp(base, (...a) => console.log('[voicecad-mcp]', ...a));
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  res.on('close', () => { void transport.close(); void server.close(); });
+  await server.connect(transport);
+  await transport.handleRequest(req as never, res, body);
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
@@ -165,6 +208,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     url.searchParams.delete('__sid');
     url.searchParams.delete('__path');
     const query = url.searchParams.toString();
+    const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '').split(',')[0].trim();
+    const proto = String(req.headers['x-forwarded-proto'] ?? (host.startsWith('127.0.0.1') || host.startsWith('localhost') ? 'http' : 'https')).split(',')[0].trim();
+    const base = `${proto}://${host}/s/${sid}`;
+    req.headers['x-voicecad-base'] = base; // used by /api/connect and the Blender add-on download
+
+    if (path === 'mcp') return await handleMcp(sid, base, req, res);
     req.url = `/api/${path}${query ? `?${query}` : ''}`;
 
     if (path === 'events') return await streamEvents(sid, req, res);

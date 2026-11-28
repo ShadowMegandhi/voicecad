@@ -1,28 +1,22 @@
 #!/usr/bin/env node
 // VoiceCAD MCP server (stdio). VoiceOS launches this process and calls its tools by voice.
-// It holds no state: every tool forwards to the VoiceCAD backend, so the web UI and voice
-// commands always share one authoritative scene. stdout is reserved for MCP — logs go to stderr.
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+// It holds no state: the tools (mcp/tools.ts) forward to the VoiceCAD backend.
+// stdout is reserved for MCP — logs go to stderr.
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+<<<<<<< Updated upstream
 import { z } from 'zod';
 import { SHAPE_DEFS, SHAPES } from '../shared/shapes';
 import type { Command, CommandResult, SceneState } from '../shared/types';
+=======
+import { createVoicecadMcp } from './tools';
+>>>>>>> Stashed changes
 
 const BASE = process.env.VOICECAD_URL ?? `http://127.0.0.1:${process.env.VOICECAD_PORT ?? 8787}`;
 const log = (...args: unknown[]) => console.error('[voicecad-mcp]', ...args);
-
-const server = new McpServer(
-  { name: 'voicecad', version: '1.0.0' },
-  {
-    instructions:
-      'VoiceCAD is a precise CAD modeller. Geometry changes are PROPOSED first and shown to the user as a preview; '
-      + 'they only take effect after the user explicitly says "confirm". Never call confirm_operation on your own initiative. '
-      + 'Never invent or guess a dimension the user did not say — call the tool with only what was said and relay any error.',
-  },
-);
-
+const server = createVoicecadMcp(BASE, log);
 const clientName = () => server.server.getClientVersion()?.name ?? '';
 
+<<<<<<< Updated upstream
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], isError });
 
@@ -347,6 +341,8 @@ server.registerTool('reset_scene', {
   inputSchema: z.strictObject({ spoken_request: spoken }),
 }, ({ spoken_request }) => run('reset_scene', { type: 'reset' }, spoken_request));
 
+=======
+>>>>>>> Stashed changes
 // ---------- lifecycle ----------
 
 const heartbeat = () =>

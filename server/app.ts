@@ -9,6 +9,7 @@ import { SceneStore, type StoreEvent } from './store';
 
 const SOURCES: CommandSource[] = ['mcp', 'text', 'manual'];
 
+<<<<<<< Updated upstream
 /** Typical overall sizes (mm) offered — as listed assumptions — when a typed desk/table request omits them. */
 const TYPICAL = {
   desk: { width: 1200, height: 750, depth: 600 },
@@ -18,6 +19,18 @@ const TYPICAL = {
 const fromMm = (mm: number, unit: string | undefined) => mm / toMm(1, unit);
 
 export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean } = {}) {
+=======
+export interface ConnectOptions {
+  /** Source of blender/voicecad_bridge.py, served pre-configured for this scene. */
+  blenderAddon?: string;
+  /** Local mode: the VoiceOS launch command for this machine. */
+  mcpCommand?: string;
+  /** Hosted mode: VoiceOS can connect to <scene>/mcp by URL. */
+  mcpOverUrl?: boolean;
+}
+
+export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean; connect?: ConnectOptions } = {}) {
+>>>>>>> Stashed changes
   const app = express();
   // The AI designer is on only when a model backend is available (an API key, or one injected by tests).
   const complete = opts.complete ?? (aiConfigured() ? claudeComplete() : null);
@@ -173,6 +186,33 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
   });
 
   // Heartbeat from the stdio MCP server process, so the UI can show its real status.
+  // ---------- "Connect" panel: how to link VoiceOS and Blender to THIS scene ----------
+
+  /** This scene's backend URL as seen from outside (hosted mode passes it in; locally it's the Host). */
+  const sceneBase = (req: Request) =>
+    (req.get('x-voicecad-base') ?? `${req.protocol}://${req.get('host') ?? '127.0.0.1:8787'}`).replace(/\/+$/, '');
+
+  app.get('/api/connect', (req, res) => {
+    const base = sceneBase(req);
+    res.json({
+      backendUrl: base,
+      mcpUrl: opts.connect?.mcpOverUrl ? `${base}/mcp` : null,
+      mcpCommand: opts.connect?.mcpCommand ?? null,
+      blenderAddonUrl: opts.connect?.blenderAddon ? `${base}/api/blender/addon` : null,
+    });
+  });
+
+  // The Blender add-on, with this scene's URL baked in as its default backend, so "Connect" just works.
+  app.get('/api/blender/addon', (req, res) => {
+    const source = opts.connect?.blenderAddon;
+    if (!source) return res.status(404).json({ ok: false, message: 'Add-on download is not available here.' });
+    const base = sceneBase(req);
+    if (!/^https?:\/\/[\w.:\-/]+$/.test(base)) return res.status(400).json({ ok: false, message: 'Bad scene URL.' });
+    res.setHeader('Content-Type', 'text/x-python; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="voicecad_bridge.py"');
+    res.send(source.replaceAll('"http://127.0.0.1:8787"', JSON.stringify(base)));
+  });
+
   app.post('/api/mcp/heartbeat', (req, res) => {
     store.mcpHeartbeat(req.get('x-voicecad-mcp-client') ?? null);
     res.json({ ok: true });

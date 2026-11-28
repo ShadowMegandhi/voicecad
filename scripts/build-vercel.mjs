@@ -26,6 +26,7 @@ await build({
   platform: 'node',
   target: 'node22',
   format: 'esm',
+  loader: { '.py': 'text' }, // the Blender add-on, served pre-configured per scene
   // Express and friends are CommonJS and call require() for Node built-ins.
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   logLevel: 'info',
@@ -44,6 +45,7 @@ writeFileSync(path.join(out, 'config.json'), JSON.stringify({
   version: 3,
   routes: [
     { src: '^/s/([a-z0-9]+)/api/(.*)$', dest: '/api?__sid=$1&__path=$2' },
+    { src: '^/s/([a-z0-9]+)/mcp/?$', dest: '/api?__sid=$1&__path=mcp' }, // VoiceOS connects here by URL
     { src: '^/$', dest: '/api?__new=1' },
     { handle: 'filesystem' },
     { src: '^/s/[a-z0-9]+/?$', dest: '/index.html' },

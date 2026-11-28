@@ -5,8 +5,13 @@ import { useEffect, useRef, useState } from 'react';
 import { exportStl } from '../shared/stl';
 import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
 import { api, apiUrl, download, useScene } from './api';
+<<<<<<< Updated upstream
 import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
 import { ShapeLibrary } from './ShapeLibrary';
+=======
+import { ConnectPanel } from './ConnectPanel';
+import { GuardPanel, History, Inspector, ObjectTree, SHAPE_ICON } from './Panels';
+>>>>>>> Stashed changes
 import { Viewport, type ViewName, type ViewRequest } from './Viewport';
 
 const VIEWS: { name: ViewName; label: string }[] = [
@@ -20,9 +25,13 @@ export default function App() {
   const [project, setProject] = useState('Untitled project');
   const [menu, setMenu] = useState<'add' | 'export' | null>(null);
   const [adding, setAdding] = useState<Shape | null>(null);
+<<<<<<< Updated upstream
   const [cmdText, setCmdText] = useState('');
   const cmdInput = useRef<HTMLInputElement>(null);
   const useExample = (text: string) => { setCmdText(text); cmdInput.current?.focus(); };
+=======
+  const [connecting, setConnecting] = useState(false);
+>>>>>>> Stashed changes
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -140,6 +149,7 @@ export default function App() {
       </aside>
 
       <footer className="bottom">
+<<<<<<< Updated upstream
         <div className="scene-info">
           <span>mm</span>
           <span className="opt">grid 10 / 50 mm</span>
@@ -151,7 +161,12 @@ export default function App() {
             : <span className="ready-note">Ready</span>}
         </div>
         <IntegrationStatus mcp={state.mcp} blender={state.blender} ai={state.ai} revision={state.revision} live={live} />
+=======
+        <CommandBar />
+        <IntegrationStatus mcp={state.mcp} blender={state.blender} ai={state.ai} revision={state.revision} live={live} onConnect={() => setConnecting(true)} />
+>>>>>>> Stashed changes
       </footer>
+      {connecting && <ConnectPanel mcp={state.mcp} blender={state.blender} onClose={() => setConnecting(false)} />}
 
       {state.ai.busy && <div className="hud pending-hud ai-hud">Claude is drafting a design… nothing is applied until you confirm</div>}
       {adding && <ShapeLibrary initial={adding} ai={state.ai} onClose={() => setAdding(null)} />}
@@ -202,7 +217,7 @@ const ago = (t: number, now: number) => {
 };
 
 /** Real integration status, derived from heartbeats and tool calls sent by the MCP server process. */
-function IntegrationStatus({ mcp, blender, ai, revision, live }: { mcp: McpStatus; blender: BlenderStatus; ai: { enabled: boolean; model: string | null; busy: boolean }; revision: number; live: boolean }) {
+function IntegrationStatus({ mcp, blender, ai, revision, live, onConnect }: { mcp: McpStatus; blender: BlenderStatus; ai: { enabled: boolean; model: string | null; busy: boolean }; revision: number; live: boolean; onConnect: () => void }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -216,8 +231,10 @@ function IntegrationStatus({ mcp, blender, ai, revision, live }: { mcp: McpStatu
       : 'VoiceOS MCP not detected';
   const detail = mcp.lastToolAt
     ? `${mcp.toolCalls} tool call${mcp.toolCalls === 1 ? '' : 's'} · last: ${mcp.lastTool} ${ago(mcp.lastToolAt, now)}`
-    : mcp.processAlive ? 'no tool calls yet' : 'see README';
+    : mcp.processAlive ? 'no tool calls yet' : 'click to connect';
+  const allLinked = mcp.processAlive && blender.connected;
   return (
+<<<<<<< Updated upstream
     <div className="status-bar" title={`${headline} · ${detail} · Backend ${live ? 'live' : 'reconnecting…'}`}>
       <span className={`dot ${tone}`} />
       <span className="status-text"><b>{headline}</b><span className="detail"> · {detail}</span></span>
@@ -231,6 +248,26 @@ function IntegrationStatus({ mcp, blender, ai, revision, live }: { mcp: McpStatu
       <span className="divider" />
       <span className={`dot ${ai.busy ? 'warn' : ai.enabled ? 'ok' : 'off'}`} />
       <span title={ai.enabled ? `Free-form requests are drafted by ${ai.model} and always need confirmation` : 'Off: put OPENROUTER_API_KEY or ANTHROPIC_API_KEY in .env and restart to enable'}>
+=======
+    <div className="status-bar">
+      {!allLinked && <button className="btn primary connect-btn" type="button" onClick={onConnect}>Connect</button>}
+      <button type="button" className="status-link" onClick={onConnect} title="How to connect VoiceOS to this scene">
+        <span className={`dot ${tone}`} />
+        <span><b>{headline}</b> · {detail}</span>
+      </button>
+      <span className="divider" />
+      <button type="button" className="status-link" onClick={onConnect} title="Driven by the VoiceCAD add-on polling from inside Blender. Click to connect.">
+        <span className={`dot ${blender.connected ? 'ok' : blender.lastSeenAt ? 'warn' : 'off'}`} />
+        <span>
+          {blender.connected
+            ? <><b>Blender {blender.version ?? ''} linked</b> · {blender.appliedRevision === revision ? 'in sync' : 'syncing…'}</>
+            : blender.lastSeenAt ? 'Blender link lost' : 'Blender not linked'}
+        </span>
+      </button>
+      <span className="divider" />
+      <span className={`dot ${ai.busy ? 'warn' : ai.enabled ? 'ok' : 'off'}`} />
+      <span title={ai.enabled ? `Free-form requests are drafted by ${ai.model} and always need confirmation` : 'The server has no AI key (OPENROUTER_API_KEY). Describe parts yourself, or ask the site owner to add one.'}>
+>>>>>>> Stashed changes
         {ai.busy ? <b>AI designing…</b> : ai.enabled ? 'AI designer on' : 'AI designer off'}
       </span>
       <span className="divider" />
