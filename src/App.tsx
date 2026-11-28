@@ -1,10 +1,10 @@
 import {
-  AlertTriangle, Box, ChevronDown, CornerDownLeft, Download, Info, Pencil, Plus, Redo2, Ruler, ShieldCheck, TerminalSquare, Undo2, X, Zap,
+  AlertTriangle, Box, ChevronDown, CornerDownLeft, Download, Group, Info, Keyboard, Pencil, Plus, Redo2, Ruler, ShieldCheck, TerminalSquare, Trash2, Undo2, Ungroup, X, Zap,
 } from 'lucide-react';
 import { PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { exportStl } from '../shared/stl';
-import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
+import type { BlenderStatus, McpStatus, SceneState, Shape } from '../shared/types';
 import { BLENDER_EXPORT_FORMATS } from '../shared/types';
 import { API_BASE, api, apiUrl, download, useScene } from './api';
 import { currentProjectId, renameProject, upsertProject } from './projects';
@@ -16,6 +16,48 @@ import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
 import { DrawPanel, type DrawState, addPoint, drawPoints, newDraw } from './Draw';
 import { ShapeLibrary } from './ShapeLibrary';
 import { Viewport, type ViewName, type ViewRequest } from './Viewport';
+import { ShortcutsPanel } from './ShortcutsPanel';
+import { inControl, isTyping, keyLabel } from './shortcuts';
+
+/** What the current selection is, for the toolbar and the Delete key. */
+function selectionInfo(state: SceneState) {
+  const ids = state.selectedIds ?? (state.selectedId ? [state.selectedId] : []);
+  const sel = state.objects.filter((o) => ids.includes(o.id));
+  const groups = [...new Set(sel.map((o) => o.group).filter((g): g is string => !!g))];
+  const wholeGroup = groups.length === 1 && sel.length === state.objects.filter((o) => o.group === groups[0]).length && sel.every((o) => o.group === groups[0])
+    ? groups[0] : null;
+  return { sel, groups, wholeGroup };
+}
+
+type Notify = (level: 'error' | 'warn' | 'info', m: string) => void;
+
+/**
+ * Propose deleting the selection. Always a proposal: PrecisionGuard asks for confirmation, in Rapid Mode too.
+ * Several objects are one proposal. With nothing selected it does nothing, and it never replaces a different
+ * proposal that is still waiting.
+ */
+function deleteSelection(state: SceneState, notify: Notify) {
+  const { sel, wholeGroup } = selectionInfo(state);
+  if (sel.length === 0) return;
+  if (state.pending) {
+    // Pressing Delete again on the same proposal is harmless; anything else must be settled first.
+    if (state.pending.kind !== 'delete') notify('warn', 'Confirm or cancel the pending change first.');
+    return;
+  }
+  if (wholeGroup) return void api.command({ type: 'delete', target: wholeGroup });
+  if (sel.length === 1) return void api.command({ type: 'delete', target: sel[0].id });
+  void api.command({ type: 'delete', targets: sel.map((o) => o.id) });
+}
+
+/** Propose a copy of the selection (one object, one whole group, or several loose objects). */
+function duplicateSelection(state: SceneState, notify: Notify) {
+  const { sel, wholeGroup } = selectionInfo(state);
+  if (sel.length === 0) return;
+  if (state.pending) return notify('warn', 'Confirm or cancel the pending change first.');
+  if (wholeGroup) return void api.command({ type: 'duplicate', target: wholeGroup });
+  if (sel.length === 1) return void api.command({ type: 'duplicate', target: sel[0].id });
+  void api.command({ type: 'duplicate', targets: sel.map((o) => o.id) });
+}
 
 const VIEWS: { name: ViewName; label: string }[] = [
   { name: 'iso', label: 'Iso' }, { name: 'front', label: 'Front' }, { name: 'top', label: 'Top' }, { name: 'right', label: 'Right' },
@@ -32,6 +74,7 @@ export default function App() {
   // Tell VoiceOS and Blender (set up once, for all projects) that this is the project open right now.
   useAnnounceProject(API_BASE ? currentProjectId() : null);
   const [leaving, setLeaving] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const [draw, setDraw] = useState<DrawState | null>(null);
   const [cmdText, setCmdText] = useState('');
   const cmdInput = useRef<HTMLInputElement>(null);
@@ -71,26 +114,61 @@ export default function App() {
     }
   };
 
+  // One keyboard handler for the whole workspace. It reads the latest state through refs, so it is registered
+  // once and never acts on a stale selection.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const openRef = useRef({ menu, draw });
+  openRef.current = { menu, draw };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setMenu(null); setDraw(null); }
-      // Ctrl/Cmd+G groups the selection; with Shift it ungroups the selected group. Refusals arrive as pop-ups.
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') {
-        e.preventDefault();
-        void api.command(e.shiftKey ? { type: 'ungroup' } : { type: 'group' });
+      const st = stateRef.current;
+      const typing = isTyping(e.target);
+      const modal = document.querySelector('.scrim') !== null;
+      if (e.key === 'Escape') {
+        // Escape backs out of one thing at a time: an open menu or drawing first, then the selection.
+        const { menu: openMenu, draw: drawing } = openRef.current;
+        setMenu(null);
+        setDraw(null);
+        if (!openMenu && !drawing && !typing && !modal && st?.selectedIds?.length) void api.select(null);
+        return;
       }
-      if ((e.target as HTMLElement).tagName === 'INPUT') return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        void (e.shiftKey ? api.redo() : api.undo());
+      // Everything below is a modelling shortcut: never while typing in a field or with a dialog open, so
+      // Z, Backspace, Ctrl/Cmd+A and Ctrl/Cmd+Z keep their normal meaning there.
+      if (typing || modal || !st) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const once = (run: () => void) => { e.preventDefault(); if (!e.repeat) run(); }; // holding a key acts once
+      // Act on the selection the user just made, even if its round trip to the backend has not come back yet
+      // (click an object, press Delete at once). Without this the key saw the old, empty selection and did nothing.
+      const onSelection = (run: (fresh: SceneState) => void) => once(() => void api.selectionSettled().then((fresh) => run(fresh ?? stateRef.current ?? st)));
+      if (mod && key === 'g') return once(() => void api.command(e.shiftKey ? { type: 'ungroup' } : { type: 'group' }));
+      if (mod && key === 'z') { e.preventDefault(); return void (e.shiftKey ? api.redo() : api.undo()); }
+      if (e.ctrlKey && !e.metaKey && key === 'y') { e.preventDefault(); return void api.redo(); }
+      if (mod && key === 'a') return once(() => void api.selectMany(st.objects.map((o) => o.id)));
+      if (mod && key === 'd') return onSelection((fresh) => duplicateSelection(fresh, notify));
+      if (mod || e.altKey) return;
+      // Delete, and Backspace — the key labelled "delete" on Mac and many laptop keyboards.
+      if (e.key === 'Delete' || e.key === 'Backspace') return onSelection((fresh) => deleteSelection(fresh, notify));
+      if (e.key === 'F2') {
+        return once(() => {
+          const field = document.querySelector<HTMLInputElement>('.inspector input.name-input');
+          field?.focus();
+          field?.select();
+        });
       }
+      if (key === 'f') return once(() => setView((v) => ({ name: 'focus', nonce: v.nonce + 1 })));
+      if (e.key === 'Home' && !inControl(e.target)) return once(() => setView((v) => ({ name: 'fit', nonce: v.nonce + 1 })));
+      if (e.key === '?') return once(() => setShortcuts(true));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (!state) return <div className="boot">Connecting to the VoiceCAD backend…</div>;
 
+  const sel = selectionInfo(state);
   const slug = project.trim().replace(/[^\w-]+/g, '-').toLowerCase() || 'voicecad';
   const exportJson = async () => {
     const data = await (await fetch(apiUrl('/api/export/json'))).json();
@@ -149,10 +227,10 @@ export default function App() {
         </label>
         <div className="sep" />
 
-        <button className="tb" disabled={!state.canUndo || !!state.pending} onClick={() => api.undo()} title={state.undoLabel ? `Undo: ${state.undoLabel}` : 'Nothing to undo'}>
+        <button className="tb" disabled={!state.canUndo || !!state.pending} onClick={() => api.undo()} title={`${state.undoLabel ? `Undo: ${state.undoLabel}` : 'Nothing to undo'} (${keyLabel('mod+z')})`}>
           <Undo2 size={15} /> <span className="lbl">Undo</span>
         </button>
-        <button className="tb" disabled={!state.canRedo || !!state.pending} onClick={() => api.redo()} title={state.redoLabel ? `Redo: ${state.redoLabel}` : 'Nothing to redo'}>
+        <button className="tb" disabled={!state.canRedo || !!state.pending} onClick={() => api.redo()} title={`${state.redoLabel ? `Redo: ${state.redoLabel}` : 'Nothing to redo'} (${keyLabel('mod+shift+z')})`}>
           <Redo2 size={15} /> <span className="lbl">Redo</span>
         </button>
         <div className="sep" />
@@ -165,6 +243,27 @@ export default function App() {
           onClick={() => { if (draw) return setDraw(null); setDraw(newDraw()); setView({ name: 'top', nonce: view.nonce + 1 }); }}
         >
           <PenLine size={15} /> <span className="lbl">Draw</span>
+        </button>
+        <div className="sep" />
+
+        <button
+          className="tb act" disabled={sel.sel.length < 2 || !!state.pending} onClick={() => void api.command({ type: 'group' })}
+          title={sel.sel.length < 2 ? 'Group: select two or more objects first (shift-click, or hold Z and drag a box)' : `Group the ${sel.sel.length} selected objects (${keyLabel('mod+g')})`}
+        >
+          <Group size={15} /> <span className="lbl">Group</span>
+        </button>
+        <button
+          className="tb act" disabled={sel.groups.length !== 1 || !!state.pending}
+          onClick={() => void api.command({ type: 'ungroup', target: sel.groups[0] })}
+          title={sel.groups.length === 1 ? `Ungroup "${sel.groups[0]}": keep every part where it is (${keyLabel('mod+shift+g')})` : sel.groups.length > 1 ? 'Ungroup: the selection spans several groups — select parts of one group' : 'Ungroup: select a grouped object or design first'}
+        >
+          <Ungroup size={15} /> <span className="lbl">Ungroup</span>
+        </button>
+        <button
+          className="tb act" disabled={sel.sel.length === 0 || !!state.pending} onClick={() => deleteSelection(state, notify)}
+          title={sel.sel.length ? `Delete the selection (${keyLabel('delete')}) — asks for confirmation` : 'Delete: select something first'}
+        >
+          <Trash2 size={15} /> <span className="lbl">Delete</span>
         </button>
         <div className="sep" />
 
@@ -186,6 +285,9 @@ export default function App() {
         </button>
 
         <div className="spacer" />
+        <button className="tb" onClick={() => setShortcuts(true)} title="Keyboard shortcuts (?) — box select: hold Z and drag" aria-label="Keyboard shortcuts">
+          <Keyboard size={15} />
+        </button>
         <div className="menu-wrap" onClick={(e) => e.stopPropagation()}>
           <button className="tb outline" onClick={() => setMenu(menu === 'export' ? null : 'export')}><Download size={15} /> <span className="lbl2">Export</span> <ChevronDown size={12} /></button>
           {menu === 'export' && (
@@ -261,6 +363,7 @@ export default function App() {
       {adding && <ShapeLibrary initial={adding} ai={state.ai} onClose={() => setAdding(null)} />}
       {connecting && <ConnectPanel mcp={state.mcp} blender={state.blender} onClose={() => setConnecting(false)} />}
       {leaving && <LeaveDialog state={state} onClose={() => setLeaving(false)} />}
+      {shortcuts && <ShortcutsPanel onClose={() => setShortcuts(false)} />}
 
       <div className="toasts">
         {toasts.map((t) => (

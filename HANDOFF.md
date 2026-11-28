@@ -125,6 +125,50 @@ How it works:
 Limits: one flat level (no groups inside groups); no lock or hide; Blender receives the parts but not the
 grouping; a part's colour or holes are edited on the part, not the group.
 
+## M. Professional interactions and materials (branch `feat/pro-interactions-materials`, not merged)
+
+Built on top of the teammate branch `feat/box-select-ungroup-delete` (merged in, not rewritten).
+
+**Delete key — root causes (both confirmed in the running app).**
+1. `main` had no Delete/Backspace handler at all; the only one lived on the unmerged branch above.
+2. On that branch, pressing Delete straight after clicking an object did nothing: selecting is a round trip to the
+   backend, and the key read the old (empty) selection. `src/selectionSync.ts` now makes Delete and Duplicate wait
+   for the selection that is still on its way. Holding the key acts once. Deleting is always a proposal (Rapid Mode too).
+
+**Keyboard (`src/App.tsx`, one handler; rules in `src/shortcuts.ts`).** Never fires while typing in a text field or with a
+dialog open. Z/L hold + drag = box select; Shift-click; Ctrl/Cmd+A; Escape (cancel, then clear selection); Delete/Backspace;
+Ctrl/Cmd+D; Ctrl/Cmd+G; Ctrl/Cmd+Shift+G; F2; Ctrl/Cmd+Z; Ctrl/Cmd+Shift+Z; Ctrl+Y; F (frame selection); Home (frame all);
+? (reference). The reference is the keyboard button in the toolbar (`src/ShortcutsPanel.tsx`).
+
+**Box select (`src/Viewport.tsx`, maths in `src/boxSelect.ts`).** Objects are projected through the live camera (oriented
+box, or the real surface for balls, cylinders and cones). Drag right = fully inside; drag left = anything touched. The
+rectangle is moved on the DOM node and candidates are computed once per frame. It cancels on Escape, window blur, a hidden
+tab and a cancelled pointer, so the camera can never stay locked. Silver, not cyan: cyan stays reserved for proposals.
+
+**Materials (`shared/materials.ts` is the single definition).**
+- `CadObject.material` = preset id (36 presets; the original six ids are unchanged). `CadObject.appearance` = optional
+  adjustments (`roughness`, `metalness`, `opacity`, `texture`, `textureScale`, `textureRotation`). `resolveLook()` turns
+  both into what is drawn. The object's colour is the base colour (a red metal part is red metal, as on `main`); only an
+  object still in the default colour with no `appearance` shows the preset's own colour.
+- One command, `material`, applies at once and is one undo step: `target` (object or design name), `targets`, or the
+  selection. `material: "default"` removes it; `reset: true` drops adjustments. `color` also accepts `targets`.
+- Web: `MeshPhysicalMaterial`, studio reflections generated in the browser (`RoomEnvironment`, no download), glass by
+  transmission. Textures are ten procedural greyscale tiles (`src/materialLook.ts`) mapped in millimetres from each
+  face (`withBoxUVs`), so a pattern keeps its size on every face and after resizing.
+- Inspector: `src/MaterialPanel.tsx` (library with thumbnails rendered once on one off-screen canvas, sliders that preview
+  live and commit on release, texture controls). Works on one object or the whole selection.
+- Blender: the payload carries `look` (resolved surface) per object. The six original presets, unadjusted, still go
+  through `preset_material()` (the path verified in Blender on `main`); newer presets and adjusted ones go through
+  `look_material()`, which builds a Principled BSDF from `look`. **Compiled only — never run in Blender here.** Texture images are not sent; Blender shows its own
+  procedural grain / bump. Users must re-download the add-on from the Connect dialog to get it.
+- These are visual finishes only. No density, strength or thermal data; nothing feeds a calculation.
+
+**What each export keeps:** Project JSON — geometry, colour, material, adjustments, texture settings, groups. STL —
+geometry only. GLB / FBX / OBJ via Blender — geometry plus whatever Blender's material holds (unverified, see above).
+
+**Also fixed:** the toolbar overflowed at laptop widths once Group / Ungroup / Delete were added (Export was off-screen
+at 1440 px); labels now drop in two steps (`src/styles.css`, 1720 px and 1436 px).
+
 ## H. Known bugs and limits
 
 | Item | Severity | Detail |

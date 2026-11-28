@@ -6,8 +6,10 @@ import { DIM_KEYS, aabbHalf, surfaceArea, volume } from '../shared/geometry';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import type { CadObject, Change, Command, CommandSource, HistoryEntry, SceneState, Shape } from '../shared/types';
 import { SHAPE_DEFS } from '../shared/shapes';
-import { MATERIALS, SHAPES } from '../shared/types';
-import { MATERIAL_LOOK, needsBlenderMesh } from '../shared/finish';
+import { SHAPES } from '../shared/types';
+import { needsBlenderMesh } from '../shared/finish';
+import { resolveLook } from '../shared/materials';
+import { MaterialSection } from './MaterialPanel';
 import { fmt } from '../shared/units';
 import { api } from './api';
 
@@ -61,7 +63,7 @@ export function ObjectTree({ state, onAdd, onExample }: { state: SceneState; onA
         onClick={(e) => pick(e, o.id)}
         aria-pressed={selected.has(o.id)}
       >
-        <Icon size={14} style={{ color: o.color }} />
+        <Icon size={14} style={{ color: resolveLook(o).color }} />
         <span className="name">{o.name}</span>
         <span className="meta">{deleting ? 'delete?' : o.shape}</span>
       </button>
@@ -388,6 +390,7 @@ function SelectionSpecs({ selected, all }: { selected: CadObject[]; all: CadObje
         <dt>Overall size</dt><dd>{fmt(max.x - min.x)} × {fmt(max.y - min.y)} × {fmt(max.z - min.z)} mm</dd>
         <dt>Centre</dt><dd>X {fmt((min.x + max.x) / 2)}, Y {fmt((min.y + max.y) / 2)}, Z {fmt((min.z + max.z) / 2)} mm</dd>
       </dl>
+      <MaterialSection targets={selected} scope={group ? `all ${selected.length} parts of “${group}”` : undefined} />
       {group ? (
         <>
           <div className="actions">
@@ -446,7 +449,7 @@ function ObjectSpecs({ o, pending, rev, blenderConnected, hasBlenderMesh }: {
   return (
     <div className="specs">
       <div className="spec-head">
-        <Icon size={16} style={{ color: o.color }} />
+        <Icon size={16} style={{ color: resolveLook(o).color }} />
         <input
           className="name-input"
           value={name}
@@ -456,6 +459,14 @@ function ObjectSpecs({ o, pending, rev, blenderConnected, hasBlenderMesh }: {
         />
         <span className="meta">{SHAPE_DEFS[o.shape].label} · {o.id}</span>
       </div>
+      {o.group && (
+        <div className="group-banner">
+          <Folder size={13} /> <span>Part of <b>{o.group}</b></span>
+          <button className="btn" onClick={() => void api.select(o.group!)} title="Select every part of this group">Select group</button>
+          <button className="btn" onClick={() => void send({ type: 'ungroup', target: o.id })} title="Take only this part out of the group; nothing moves">Remove from group</button>
+          <button className="btn" onClick={() => void send({ type: 'ungroup', target: o.group! })} title="Dissolve the whole group; nothing moves"><Ungroup size={13} /> Ungroup all</button>
+        </div>
+      )}
       {!SHAPE_DEFS[o.shape].blender && (
         <p className="muted note"><Info size={12} /> Web only: this shape is not mirrored in Blender yet.</p>
       )}
@@ -489,29 +500,10 @@ function ObjectSpecs({ o, pending, rev, blenderConnected, hasBlenderMesh }: {
         ))}
       </div>
 
-      <h3>Appearance</h3>
+      <MaterialSection targets={[o]} />
+
+      <h3>Edges · built by Blender</h3>
       <dl>
-        <dt>Colour</dt>
-        <dd>
-          <input
-            type="color"
-            defaultValue={o.color}
-            key={o.color}
-            onBlur={(e) => e.target.value !== o.color && void send({ type: 'color', target: o.id, color: e.target.value })}
-          />
-          <span className="mono">{o.color}</span>
-        </dd>
-        <dt>Material</dt>
-        <dd>
-          <select
-            value={o.material ?? ''}
-            onChange={(e) => e.target.value && void send({ type: 'material', target: o.id, material: e.target.value })}
-            title="Blender applies a real material; the website shows a matching look"
-          >
-            {!o.material && <option value="">None (colour)</option>}
-            {MATERIALS.map((m) => <option key={m} value={m}>{MATERIAL_LOOK[m].label}</option>)}
-          </select>
-        </dd>
         <dt>Smooth</dt>
         <dd>
           <select value={o.smooth ?? 0} onChange={(e) => void send({ type: 'finish', target: o.id, smooth: Number(e.target.value) })} title="Built by Blender (Subdivision Surface)">

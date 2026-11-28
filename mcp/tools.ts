@@ -1,6 +1,7 @@
 // VoiceCAD MCP tools, shared by the stdio server VoiceOS launches locally (mcp/server.ts) and the
 // hosted website's per-scene URL endpoint (server/hosted.ts). Every tool forwards to the VoiceCAD backend at
 // `BASE`, so the web UI and voice commands always share one authoritative scene.
+import { MATERIAL_PRESETS, TEXTURES } from '../shared/materials';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { SHAPE_DEFS, SHAPES } from '../shared/shapes';
@@ -84,6 +85,8 @@ const spoken = z.string().max(500).optional()
   .describe("The user's request as you heard it, in their words. Shown to the user for verification.");
 const target = z.string().min(1).optional()
   .describe('Object name or ID. Omit to use the currently selected object.');
+const targets = z.array(z.string().min(1)).max(200).optional()
+  .describe('Several object names, IDs or design names. Omit (with target) to use the current selection.');
 const len = (what: string) => z.number().optional().describe(what);
 
 // ---------- tools ----------
@@ -172,9 +175,13 @@ server.registerTool('modify_dimensions', {
 }, ({ spoken_request, ...rest }) => run('modify_dimensions', { type: 'modify', ...rest }, spoken_request));
 
 server.registerTool('select_object', {
-  description: 'Select an object by its unique name or ID so later commands can refer to it. Takes effect immediately.',
-  inputSchema: z.strictObject({ target: z.string().min(1).describe('Object name or ID.') }),
-}, ({ target: t }) => run('select_object', { type: 'select', target: t }));
+  description: 'Select an object by its unique name or ID, a whole design by its name, or everything with target "all" ("select all objects"). '
+    + 'Set add to true to add to (or remove from) the current selection instead of replacing it. Later commands that omit a target act on the selection. Takes effect immediately.',
+  inputSchema: z.strictObject({
+    target: z.string().min(1).describe('Object name or ID, a design name, or "all".'),
+    add: z.boolean().optional().describe('true = toggle this object in the current selection.'),
+  }),
+}, ({ target: t, add }) => run('select_object', { type: 'select', target: t, add }));
 
 server.registerTool('group_objects', {
   description:
@@ -241,19 +248,37 @@ server.registerTool('rotate_object', {
 }, ({ spoken_request, ...rest }) => run('rotate_object', { type: 'rotate', ...rest }, spoken_request));
 
 server.registerTool('set_color', {
-  description: 'Change an object\'s colour (common colour name or #rrggbb). Applied immediately; can be undone.',
-  inputSchema: z.strictObject({ target, color: z.string().min(1), spoken_request: spoken }),
+  description: 'Change the colour of an object, a whole design (by its name) or everything selected (omit target). Common colour name or #rrggbb. '
+    + 'An object that has a material keeps it; the colour becomes that material\'s base colour. Applied immediately; can be undone.',
+  inputSchema: z.strictObject({ target, targets, color: z.string().min(1), spoken_request: spoken }),
 }, ({ spoken_request, ...rest }) => run('set_color', { type: 'color', ...rest }, spoken_request));
 
 server.registerTool('set_material', {
-  description: 'Give an object a real surface material: plastic, metal, wood, glass, rubber or concrete. '
-    + 'Blender applies a real material and the website shows a matching look. Applied immediately; can be undone.',
+  description: 'Change how a surface LOOKS: pick a material preset and/or adjust it. Works on one object, a whole design by its name, several targets, '
+    + 'or everything selected (omit target) — e.g. "make the selected objects brushed aluminum", "change the desk surface to walnut", "make the window transparent" (opacity 0.35), '
+    + '"set the roughness to 0.3", "restore the default material" (material "default"). '
+    + `Presets: ${MATERIAL_PRESETS.map((p) => p.label.toLowerCase()).join(', ')}. `
+    + 'Pass only what the user asked for; a preset alone gives its standard look, and "matte black" is material "matte paint" with color "black". '
+    + 'These are visual finishes only (no weight or strength data). Geometry never changes. Applied immediately; can be undone.',
   inputSchema: z.strictObject({
-    target,
-    material: z.enum(['plastic', 'metal', 'wood', 'glass', 'rubber', 'concrete']),
+    target: z.string().min(1).optional().describe('Object name or ID, or a design name for all its parts. Omit to use the selection.'),
+    targets,
+    material: z.string().min(1).max(40).optional().describe('Preset name, or "default" to remove the material.'),
+    color: z.string().min(1).optional().describe('Base colour: common colour name or #rrggbb.'),
+    roughness: z.number().min(0).max(1).optional().describe('0 = mirror smooth, 1 = fully matte.'),
+    metalness: z.number().min(0).max(1).optional().describe('0 = non-metal, 1 = metal.'),
+    opacity: z.number().min(0.05).max(1).optional().describe('1 = solid; lower lets what is behind show through.'),
+    texture: z.enum(['none', ...TEXTURES]).optional().describe('Surface pattern. Presets such as walnut or brick already include theirs.'),
+    texture_scale: z.number().min(0.1).max(20).optional().describe('Pattern size multiplier; 2 = twice as large.'),
+    texture_rotation: z.number().optional().describe('Pattern rotation in degrees.'),
+    reset: z.boolean().optional().describe('true = drop every adjustment and return to the preset as it comes.'),
     spoken_request: spoken,
   }),
-}, ({ spoken_request, ...rest }) => run('set_material', { type: 'material', ...rest }, spoken_request));
+}, ({ spoken_request, texture_scale, texture_rotation, ...rest }) => run('set_material', {
+  type: 'material', ...rest,
+  ...(texture_scale === undefined ? {} : { textureScale: texture_scale }),
+  ...(texture_rotation === undefined ? {} : { textureRotation: texture_rotation }),
+}, spoken_request));
 
 server.registerTool('round_edges_and_smooth', {
   description: 'Round an object\'s edges (bevel, a width in mm) and/or smooth it (Blender subdivision level 1–3; 0 removes it). '
@@ -302,8 +327,9 @@ server.registerTool('export_file', {
 });
 
 server.registerTool('delete_object', {
-  description: 'Propose deleting an object, or a whole design by its name (e.g. "desk"). It is only highlighted in red; it is removed after the user confirms.',
-  inputSchema: z.strictObject({ target, spoken_request: spoken }),
+  description: 'Propose deleting an object, a whole design by its name (e.g. "desk"), several targets, or everything selected (omit target: "delete the selected objects"). '
+    + 'Several objects are ONE proposal. They are only highlighted in red; nothing is removed until the user confirms — in Rapid Mode too.',
+  inputSchema: z.strictObject({ target, targets, spoken_request: spoken }),
 }, ({ spoken_request, ...rest }) => run('delete_object', { type: 'delete', ...rest }, spoken_request));
 
 server.registerTool('confirm_operation', {
@@ -455,8 +481,8 @@ server.registerTool('remove_holes', {
 }, ({ spoken_request, ...rest }) => run('remove_holes', { type: 'remove_holes', ...rest }, spoken_request));
 
 server.registerTool('duplicate_object', {
-  description: 'Propose a copy of an object, placed beside the original. Needs confirmation.',
-  inputSchema: z.strictObject({ target, name: z.string().min(1).max(60).optional(), spoken_request: spoken }),
+  description: 'Propose a copy of an object, a whole design, several targets or everything selected (omit target), placed beside the original with the same sizes and materials. Needs confirmation.',
+  inputSchema: z.strictObject({ target, targets, name: z.string().min(1).max(60).optional(), spoken_request: spoken }),
 }, ({ spoken_request, ...rest }) => run('duplicate_object', { type: 'duplicate', ...rest }, spoken_request));
 
 server.registerTool('rename_object', {

@@ -1,6 +1,9 @@
 // Shared domain types. All lengths are millimetres, all angles are degrees.
 
 import type { Shape } from './shapes';
+import type { Appearance, MaterialName } from './materials';
+export { MATERIALS } from './materials';
+export type { Appearance, MaterialName } from './materials';
 export type { Shape } from './shapes';
 export { SHAPES } from './shapes';
 
@@ -43,17 +46,19 @@ export interface CadObject {
   meshId?: string;
   /** Only on a PROPOSED blended model: ids of the parts it replaces when confirmed. Never on committed objects. */
   replaces?: string[];
-  /** Surface material (Blender applies a real material; the web shows a matching look). */
+  /** Surface material preset (see shared/materials.ts). Missing = the plain default look in `color`. */
   material?: MaterialName;
+  /**
+   * Adjustments on top of the preset: roughness, metalness, opacity, texture. Purely visual.
+   * When present (even empty), `color` is the surface's base colour; older objects without it show the preset's colour.
+   */
+  appearance?: Appearance;
   /** Rounded edges: bevel width in mm, built by Blender's Bevel modifier. 0 / missing = sharp. */
   bevel?: number;
   /** Smoothing: Blender Subdivision Surface levels 0–3. 0 / missing = off. */
   smooth?: number;
 }
 
-/** Materials VoiceCAD offers. Each maps to a Blender Principled BSDF preset and a web look. */
-export const MATERIALS = ['plastic', 'metal', 'wood', 'glass', 'rubber', 'concrete'] as const;
-export type MaterialName = (typeof MATERIALS)[number];
 export const MAX_BEVEL_MM = 50;
 export const MAX_SMOOTH = 3;
 
@@ -218,8 +223,10 @@ export type Command =
   | { type: 'assembly'; name: string; unit?: string; parts: PartInput[]; overall?: { width?: number; height?: number; depth?: number }; assumptions?: string[] }
   | { type: 'hole'; target?: string; diameter?: number; radius?: number; unit?: string; axis?: string; x?: number; y?: number; z?: number }
   | { type: 'remove_holes'; target?: string }
-  | { type: 'duplicate'; target?: string; name?: string }
-  | { type: 'delete'; target?: string }
+  /** `targets` copies several objects (e.g. the selection) as one proposal. */
+  | { type: 'duplicate'; target?: string; name?: string; targets?: string[] }
+  /** `targets` deletes several objects (or designs) as one proposal, e.g. a box selection. */
+  | { type: 'delete'; target?: string; targets?: string[] }
   /** Resize an object or a whole design uniformly: by `factor`, or to ONE stated overall size. */
   | { type: 'scale'; target?: string; factor?: number; width?: number; height?: number; depth?: number; unit?: string; assumed?: string }
   /**
@@ -228,14 +235,24 @@ export type Command =
    */
   | { type: 'path'; name?: string; points: { x: number; z: number }[]; width?: number; height?: number; closed?: boolean; unit?: string }
   | { type: 'reset' }
-  | { type: 'color'; target?: string; color: string }
-  /** Surface material; applied immediately (undoable), like colour. */
-  | { type: 'material'; target?: string; material: string }
+  /** `targets` recolours several objects (or whole designs) in one undoable step. */
+  | { type: 'color'; target?: string; targets?: string[]; color: string }
+  /**
+   * Appearance; applied immediately (undoable), like colour, because it never changes geometry.
+   * `material` picks a preset ("default" removes it); the other fields adjust the surface and may be sent alone.
+   * `target` may be a design name (all its parts); `targets` lists several; with neither, the selection is used.
+   */
+  | {
+    type: 'material'; target?: string; targets?: string[]; material?: string; color?: string;
+    roughness?: number; metalness?: number; opacity?: number; texture?: string; textureScale?: number; textureRotation?: number;
+    /** Drop every adjustment and return to the preset as it comes. */
+    reset?: boolean;
+  }
   /** Rounded edges and/or smoothing. Changes the shape, so it is proposed and needs confirmation. */
   | { type: 'finish'; target?: string; bevel?: number; smooth?: number; unit?: string }
   | { type: 'rename'; target?: string; name: string }
   /** `add` toggles the object in the current selection instead of replacing it. A design name selects all its parts. */
-  | { type: 'select'; target: string | null; add?: boolean }
+  | { type: 'select'; target: string | null; add?: boolean; targets?: string[] }
   /** Put objects (default: the current selection) into a named group. Nothing moves. */
   | { type: 'group'; name?: string; targets?: string[] }
   /** Dissolve a group by name, or take one object out of its group. Nothing moves. */
