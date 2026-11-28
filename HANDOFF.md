@@ -1,113 +1,157 @@
-# VoiceCAD — handoff (continue on any machine)
+# VoiceCAD — engineering handoff
 
-Last updated: 2026-11-28 ~1:05 pm EST. **All four planned steps are done and pushed.** Feature freeze 3:15 pm, deadline 4:00 pm.
+Read this, then `BUILD_STATUS.md` and `REMAINING_TASKS.md`. A paste-in prompt for a new session is in
+`RESUME_PROMPT.md`. Last updated 2026-11-28 ~2:00 pm EST. Hackathon feature freeze 3:15 pm, deadline 4:00 pm.
 
-## Get running
+## A. What this is
+
+VoiceCAD is a voice-controlled parametric modeller for the Terminal X26 hackathon. You speak to VoiceOS;
+VoiceOS calls VoiceCAD's MCP tools; every geometry change is first shown as a **PrecisionGuard** proposal
+(what was understood, current → proposed values, a cyan ghost in the 3D view) and only applies after
+"confirm". Blender can mirror the committed scene one-way through an add-on.
+
+Product direction: say it, get exact editable geometry, never have the model change before you've seen it.
+It is not trying to match Blender's feature list (see `docs/TOOLS.md`).
+
+## B. Repository and recovery
+
+- Remote: `https://github.com/ShadowMegandhi/voicecad.git` (Megh's repo; Joseph has push access)
+- Base branch: `main` — auto-deploys to the hosted site `voicecad.vercel.app` within about a minute
+- Working branch for the current task: **`feat/grouping`** (see `BUILD_STATUS.md` for its last commit)
+- Never force-push, never push unfinished work to `main`, never merge without the owner saying so
 
 ```bash
 git clone https://github.com/ShadowMegandhi/voicecad.git && cd voicecad
-git checkout feat/v3-editing-shapes
-npm install
-npm run dev        # http://localhost:8787
-npm run check      # typecheck + tests + build — must stay green
+git checkout feat/grouping
+npm install          # Node 20+ (developed on 22 and 24), npm
+npm run dev          # http://localhost:8787  (API + events + UI in one process)
+npm run check        # typecheck + all tests + build — must stay green
+npm test             # tests only
 ```
 
-## Pull requests
+## C. Environment (names only — never commit values)
 
-**#1, #2 and #3 are merged into `main` (about 1:20 pm). Open: #4 `feat/resize-design`.** The table below is history.
+- `.env` in the repo root is git-ignored and loaded by `npm run dev`. See `.env.example`.
+- `OPENROUTER_API_KEY` **or** `ANTHROPIC_API_KEY` — turns the AI designer on. Without one, desks, tables and
+  the built-in shapes still work. Keys are trimmed and unquoted before use.
+- Optional: `VOICECAD_AI_MODEL`, `VOICECAD_AI_EFFORT` (low | medium | high), `VOICECAD_AI_BUDGET_MS`,
+  `VOICECAD_PORT` (default 8787).
+- Hosted site: the same variables are set in the hosting dashboard by Megh; scenes are stored in Redis
+  (`KV_REST_API_URL` / `KV_REST_API_TOKEN` or the Upstash equivalents).
+- VoiceOS: Connect button in the app's status bar shows the exact command / URL for the current scene.
+- Blender: the Connect panel offers a pre-configured `voicecad_bridge.py` add-on download.
 
-## (history) Pull requests — merge #3 only
+## D. Architecture map
 
-| PR | Branch | State |
+```
+VoiceOS ─ MCP ─▶ mcp/tools.ts ─ HTTP ─▶ server/app.ts ─▶ server/store.ts ─ SSE ─▶ src/ (React + three.js)
+typed text ─▶ server/parser.ts ─┘            │                  ▲
+free-form text ─▶ server/designer.ts (AI) ───┘                  └─ blender/voicecad_bridge.py polls committed state
+```
+
+| Path | Responsibility |
+| --- | --- |
+| `server/store.ts` | **The authority.** `propose()` turns a command into a `PendingOperation`; `confirm` applies it once; undo/redo snapshots; one pending operation at a time; revisions; stale-confirmation rejection. |
+| `server/parser.ts` | Deterministic typed-command parser (`stripPolite`, shape aliases, dimension extraction). |
+| `server/designer.ts` | AI designer: structured output → `assembly` command, validated by the store, retried with the validation error, time budget. |
+| `server/app.ts` | HTTP routes; `/api/text` routes unknown text to the designer; sizeless desk/table handling. |
+| `server/hosted.ts`, `scripts/build-vercel.mjs` | Hosted build: one function, per-scene sessions at `/s/<id>`. |
+| `mcp/tools.ts`, `mcp/server.ts` | MCP tools (shared by local stdio and the hosted URL endpoint). |
+| `shared/shapes.ts` | **Shape registry**: label, category, parameters, extents, exact volume/area, rules, Blender flag. |
+| `shared/geometry.ts`, `shared/stl.ts` | Extents/volume/holes; three.js mesh generation used by viewport and STL export. |
+| `shared/types.ts` | `CadObject`, `Command` union, `PendingOperation`, `SceneState`. |
+| `shared/pending.ts` | `ghostsOf` / `deletingIdsOf` for multi-part proposals. |
+| `src/App.tsx` | Shell: toolbar, command dock, status bar, dialogs. |
+| `src/Panels.tsx` | Object list, command history, PrecisionGuard panel, inspector. |
+| `src/Viewport.tsx` | three.js scene, ghosts, dimension lines, `DrawLayer`. |
+| `src/ShapeLibrary.tsx`, `src/Draw.tsx`, `src/ConnectPanel.tsx` | Shape library + describe box; draw-lines panel; connect instructions. |
+| `src/styles.css` | "Precision Studio" design tokens and all styles. |
+| `blender/voicecad_bridge.py` | Blender add-on; builds only shapes listed in `BLENDER_SHAPES`. |
+| `tests/*.test.ts` | Vitest. Registry-driven shape tests, parser, engine, designer (stand-in model), MCP integration. |
+| `docs/TOOLS.md` | Which modelling tools exist, which to build next, and how. |
+
+Key data facts:
+- All lengths are millimetres; Y is up; an object's `position` is its centre; rotations are XYZ Euler degrees.
+- A "design" / group is a **flat label**: each member object has `group: "<name>"`. Coordinates are world
+  coordinates. There is no parent transform and no nesting.
+- A proposal with several objects carries `items: { before, after }[]` and commits atomically.
+
+## E. Decisions made (do not undo by accident)
+
+1. **A tool is a command.** UI, typed text, AI and MCP all send the same `Command`; nothing mutates geometry
+   in the frontend.
+2. **Results are ordinary objects.** Draw-lines, desks and AI designs produce boxes/cylinders/etc. grouped by
+   label, so move, resize, export and the Blender mirror need no special cases.
+3. **The store never guesses a size.** Megh has a test for this. Typical desk/table sizes are filled only in
+   the typed `/api/text` route and listed in the proposal as assumptions.
+4. **Cyan means proposed.** Selection is a silver outline. Do not use the accent colour for anything else.
+5. **Inspector edits build on the pending proposal** (a second field edit sends the first one too). This was
+   the "dimensions lock after confirm" bug; `tests/repeated-edit.test.ts` guards it.
+6. **Shape aliases apply only to the shape slot of a create command**, never inside names or targets.
+7. **Resize is uniform only** (`scale` command), so round parts stay round and parts stay in contact.
+8. **Web-only shapes are skipped by the Blender add-on**, never substituted; the UI labels them.
+
+## F. Completed and verified (all on `main`)
+
+| Feature | Where | Verified by |
 | --- | --- | --- |
-| **#3** | `feat/v3-editing-shapes` | **Merge this one.** Contains #1 and #2 and has `main` merged in (multi-part designs, AI designer) as of ~1:10 pm. 138 tests pass. |
-| #2 | `design/precision-studio` | Superseded by #3. Conflicts with `main` now — close it, don't resolve. |
-| #1 | `fix/ui-must-fixes` | Superseded by #3. Conflicts with `main` now — close it, don't resolve. |
+| Precision Studio restyle, narrow layouts | `src/styles.css`, `src/App.tsx`, `src/Panels.tsx` | browser at 1280×720, 1440×900, 1920×1080, 768, 600 |
+| Repeated-edit fix | `Num` / `ObjectSpecs` in `src/Panels.tsx` | `tests/repeated-edit.test.ts`, browser |
+| Shape registry + 7 shapes | `shared/shapes.ts`, `shared/stl.ts` | `tests/shapes.test.ts` (every shape) |
+| Shape library + describe box | `src/ShapeLibrary.tsx` | browser |
+| Polite phrasing, sizeless desk | `server/parser.ts`, `server/app.ts` | `tests/natural-language.test.ts`, hosted site |
+| Whole-design resize | `case 'scale'` in `server/store.ts` | `tests/scale.test.ts`, hosted site |
+| AI key tidy-up and 401 message | `server/designer.ts` | tests; hosted site answered after the fix |
+| AI time budget, hosted limit 300 s | `server/designer.ts`, `scripts/build-vercel.mjs` | tests; hosted laptop request returned 11 parts in 58 s |
+| Draw lines | `case 'path'`, `src/Draw.tsx`, `DrawLayer` | `tests/path.test.ts`, browser click flow |
 
-If `main` moves again before #3 is merged: `git merge origin/main` on this branch. Expect conflicts in
-`server/parser.ts`, `src/App.tsx`, `src/Panels.tsx`, `src/Viewport.tsx`, `src/styles.css`. Keep both sides;
-`npm run check` must stay green.
+## G. In progress — grouping (branch `feat/grouping`)
 
-## Progress on this branch
+See `REMAINING_TASKS.md` task G1–G6 for the exact state of each piece; that file is updated at every step.
+Design summary:
+- `SceneState.selectedIds: string[]` alongside the existing `selectedId` (primary = last selected).
+- `select` gains `add` (toggle) and accepts a group name (selects all members).
+- New commands `group { name, targets? }` and `ungroup { target }`; they change no geometry, so they apply
+  immediately and are undoable. Rename, rotate and duplicate accept a group name.
+- `src/Panels.tsx` object list becomes a tree; shift/cmd-click multi-selects in list and viewport.
 
-- [x] Step 1 — repeated editing fix (inspector) + `tests/repeated-edit.test.ts`
-- [x] Step 2 — `shared/shapes.ts` registry + cone, pyramid, wedge, ellipsoid, hemisphere, capsule, hexagonal prism + `tests/shapes.test.ts`
-- [x] Step 3 — shape library dialog (search, categories, real previews, generated parameter form)
-- [x] Step 4 — browser QA at 1280×720 and 1440×900, PR #3 opened
+## H. Known bugs and limits
 
-## Step 1 — what the bug actually is (confirmed)
+| Item | Severity | Detail |
+| --- | --- | --- |
+| Typed command can't name a numbered part | Low | "make desk leg 1 50 mm wide" → "Four objects match". `server/parser.ts` cuts the name at the first digit. Workaround: select the part and use the inspector. Fix: try the longest object name that matches before splitting. |
+| One overall dimension of a design can't be changed | Medium | "make the desk wider" (not taller) is unsupported; resize is uniform. Needs template parameters stored on the group or an AI revise + replace operation. |
+| Blender builders for cone, pyramid, wedge, ellipsoid | Unknown | Written, never run in Blender. If wrong: remove from `BLENDER_SHAPES` and set `blender: false` in `shared/shapes.ts` (a test keeps them in step). |
+| After a hole is drilled the plate's top shades in triangles | Cosmetic | Normals from the extruded profile in `drilledGeometry` (`shared/stl.ts`). |
+| Draw: closed outline is a frame, not a filled plate; straight segments only | By design | See `docs/TOOLS.md` task 7. |
 
-The backend is fine: ten modify → confirm cycles in a row commit correctly. The "locked" feeling is in
-the inspector (`Num` / `ObjectSpecs` in `src/Panels.tsx`):
+## I. Remaining plan
 
-1. Editing a second field before confirming replaces the first proposal, so the first edit is lost.
-2. The field snaps back to the committed number while its proposal is pending, so it looks refused.
-3. Clicking Confirm straight out of a field blurs it, creating a new proposal; the click then confirms
-   the old id and gets "Stale confirmation".
+The ordered, task-by-task plan with files, changes, edge cases, tests and acceptance criteria is in
+`REMAINING_TASKS.md`. Longer-term tool designs are in `docs/TOOLS.md`.
 
-Fix: while a proposal targets the selected object, fields show the proposed value (marked pending) and a
-further edit sends the proposal's values plus the new one; a blur caused by clicking Confirm/Cancel does
-not submit. Server rules are not changed.
+## J. Verification status
 
-## Step 2 — registry design
+- `npm run check` on `main` at `d4be944`: typecheck clean, 158 tests pass, build succeeds.
+- Hosted site serves the current `main` (checked by bundle contents and by commands against a test scene).
+- **Never verified by anyone on this work:** real spoken commands through VoiceOS; the interactive Blender
+  window; the new Blender shape builders; keyboard-only use beyond Escape/Enter/Tab.
 
-`shared/shapes.ts`: one entry per shape — key, label, category, description, dimension keys, `extents`,
-closed-form `volume` / `area` (or `null` when there is no exact formula), Three.js geometry builder, hole
-support, Blender support flag. `shared/types.ts`, `shared/geometry.ts`, `shared/stl.ts`, `mcp/server.ts`,
-`server/parser.ts`, `src/Panels.tsx`, `src/Viewport.tsx` read from it instead of `switch (shape)`.
+## K. Demo
 
-New shapes only use existing parameter keys (width, height, depth, diameter), so validation, units,
-PrecisionGuard, undo and export need no new code paths. Missing dimensions are rejected, never defaulted.
+1. `npm run dev`, open `http://localhost:8787` (or use the hosted site).
+2. Type or say: "Can you build me a desk?" → proposal with assumed sizes listed → Confirm.
+3. "make the desk a little bigger" → Confirm. Click a leg, change its width twice in the inspector.
+4. Add shape → pick Hexagonal prism → sizes → Propose → Confirm.
+5. Draw → click three points → width 5, height 20 → Propose → Confirm.
+6. With an AI key: "build a simple chair about 90 cm tall".
+7. Export → STL.
 
-Blender (`blender/voicecad_bridge.py`): add bmesh builders where they map directly; anything without a
-builder must be skipped by the bridge (not crash the sync) and labelled "not mirrored in Blender" in the app.
+Avoid in a demo: changing a single overall dimension of a design; naming numbered parts in typed commands;
+claiming Blender mirrors hemisphere / capsule / hexagonal prism (it skips them); anything in "not built".
+If the AI designer errors, desks, tables, shapes and drawing all work without it.
 
-## Plain-language requests (added ~1:20 pm, builds on Megh's AI designer)
+## L. Resume by doing this first
 
-- Courtesy words are dropped before parsing: "can you / could you / please / I'd like" (`stripPolite` in `server/parser.ts`).
-- Typed "build me a desk" with sizes left out (`/api/text` in `server/app.ts`): AI designer on → goes to the
-  designer; off → the desk/table template with typical sizes, each **listed as an assumption** in the proposal.
-  The store rule is unchanged: `create_table` over MCP and direct commands still reject missing sizes.
-- The AI designer's part shapes come from `shared/shapes.ts`, so drafts can use cones, capsules, prisms, etc.
-- Shape library has a "What would you like to build?" box; it reports the designer's real on/off state.
-- To turn the designer on: put `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY` in `.env` (see `.env.example`), restart.
-  The live model call has NOT been exercised on this branch — only the stand-in used by the tests.
-- Resize a whole design or object, keeping proportions (branch `feat/resize-design`, PR #4): "make the desk a
-  little bigger", "make the desk 20% smaller", "scale the desk by 1.5", "resize the desk to 1400 mm wide".
-  One atomic proposal, one undo. MCP tool `scale_object`. Uniform only.
-- Not built: changing ONE overall dimension of a finished design ("make the desk wider" without making it
-  taller). Edit its parts in the inspector.
-
-## If there is time left before the freeze (in this order)
-
-1. Run Blender with the add-on and `scripts/verify-blender-bridge.py`: the cone, pyramid, wedge and
-   ellipsoid builders in `blender/voicecad_bridge.py` have never been run. If one is wrong, remove that
-   shape from `BLENDER_SHAPES` and set `blender: false` in `shared/shapes.ts` (a test keeps the two in step).
-2. Say a new-shape command through real VoiceOS ("create a cone 30 millimetres in diameter and 40 tall").
-3. Add a shape: one entry in `shared/shapes.ts`, one `case` in `makeGeometry` (`shared/stl.ts`), one icon
-   in `SHAPE_ICON` (`src/Panels.tsx`). `tests/shapes.test.ts` then covers it automatically.
-
-## Rules that must not be broken
-
-- A proposal never changes committed geometry; confirm applies exactly once; one pending operation;
-  stale/duplicate confirms rejected; every source goes through backend validation.
-- No guessed dimensions. No fake connection, listening or microphone state.
-- VoiceOS wording keeps the label "agent wording, not a verbatim transcript".
-- Do not edit existing tests to make them pass.
-
-## Not implemented (roadmap, do not claim in the demo)
-
-Suzanne region editing (ears/eyes), mesh edit mode, component hierarchies, robot/human models, tube,
-torus, gear, bolt, spring, move/rotate gizmos, general CSG, fillets, patterns, extrude/revolve, JSON
-import, editable feature history.
-
-## Not verified by anyone on this branch
-
-Real VoiceOS speech; the interactive Blender window; any new Blender builders (unless Blender was run).
-
-## Prompt to continue in Claude Code on another machine
-
-> Read HANDOFF.md in this repo. Continue from the first unchecked step under "Progress on this branch".
-> Keep `npm run check` green, do not edit existing tests, commit and push after each step, tick the step
-> in HANDOFF.md, and open or update the pull request for `feat/v3-editing-shapes` into `main` on
-> ShadowMegandhi/voicecad. Do not merge. Feature freeze is 3:15 pm EST: after that, bug fixes only.
+Open `REMAINING_TASKS.md`, find the first task under "Grouping" whose status is not "Done and verified",
+and continue from its "Next change" line. Run `npm run check` before and after.
