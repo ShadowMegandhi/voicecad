@@ -120,7 +120,7 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
         const fill = Object.fromEntries(missing.map((k) => [k, fromMm(TYPICAL[kind][k], c.unit)]));
         parsed.command = {
           ...c, ...fill,
-          assumptions: missing.map((k) => `overall ${k} ${TYPICAL[kind][k]} mm — a typical ${kind} size, because you did not state one`),
+          assumptions: missing.map((k) => `overall ${k} ${TYPICAL[kind][k]} mm (typical ${kind})`),
         };
       }
     }
