@@ -239,6 +239,25 @@ server.registerTool('round_edges_and_smooth', {
   }),
 }, ({ spoken_request, ...rest }) => run('round_edges_and_smooth', { type: 'finish', ...rest }, spoken_request));
 
+server.registerTool('blend_into_smooth_mesh', {
+  description: 'Organic modelling: have Blender merge a multi-part design (or one object) into ONE smooth, continuous mesh with no seams '
+    + 'between parts (voxel remesh + smoothing). Each area keeps the colour of the part it came from. Use for "blend these into one mesh", '
+    + '"make it smooth / less blocky", "merge the torso and arms into one continuous surface". Needs Blender connected. '
+    + 'The result arrives as a preview a few seconds later and replaces the parts only after the user confirms. Exact dimensions of the parts are not preserved.',
+  inputSchema: z.strictObject({
+    target: z.string().min(1).optional().describe('Design (group) name or object name. Omit to use the current selection.'),
+    detail: z.number().min(0.5).max(2).optional().describe('1 = normal. Higher keeps finer features; lower is smoother and rounder.'),
+    spoken_request: spoken,
+  }),
+}, async ({ target: t, detail }) => {
+  try {
+    const r = (await call('blend_into_smooth_mesh', 'POST', '/api/blend/request', { target: t, detail })) as { ok: boolean; message?: string };
+    return text(r.ok ? `${r.message} Tell the user to look at the preview, then say "confirm".` : `Not blended: ${r.message ?? 'unknown error'}`, !r.ok);
+  } catch (e) {
+    return text((e as Error).message, true);
+  }
+});
+
 server.registerTool('export_file', {
   description: 'Have Blender export the whole design as a GLB, FBX or OBJ file. It appears under Export on the website to download. Needs Blender connected.',
   inputSchema: z.strictObject({ format: z.enum(['glb', 'fbx', 'obj']) }),

@@ -55,6 +55,12 @@ export function makeGeometry(o: Pick<CadObject, 'shape' | 'dimensions'> & { hole
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(p, 3));
       g.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+      if (mesh.colors) {
+        // Vertex colours arrive as sRGB bytes; three.js wants linear floats.
+        const c = new Float32Array(mesh.colors.length);
+        for (let i = 0; i < c.length; i++) c[i] = Math.pow(mesh.colors[i] / 255, 2.2);
+        g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+      }
       g.computeVertexNormals();
       return g;
     }

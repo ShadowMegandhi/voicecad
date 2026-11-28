@@ -142,6 +142,18 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
   app.post('/api/text', async (req, res) => {
     const text = String((req.body as { text?: unknown } | undefined)?.text ?? '').trim().slice(0, 500);
     const meta: CommandMeta = { source: 'text', typedText: text };
+    // "blend the robot" / "blend these into one smooth mesh" / "make the robot less blocky" → Blender's blend job.
+    const blend = /^(?:please )?(?:blend|fuse)\s+(?:the\s+)?(.+?)(?:\s+(?:together|into (?:one|a single)(?: smooth| continuous)*(?: mesh| surface| piece| model)?))?$/i.exec(text)
+      ?? /^(?:please )?make\s+(?:the\s+)?(.+?)\s+(?:less blocky|organic|one (?:smooth |continuous )*(?:mesh|surface|piece))$/i.exec(text);
+    if (blend) {
+      const target = /^(these|those|this|that|it|them|everything selected|the selection|selection|selected)$/i.test(blend[1].trim()) ? undefined : blend[1].trim();
+      try {
+        const job = store.requestBlend(target);
+        return res.json({ ok: true, outcome: 'none', message: `Blender is blending "${job.target}" into one smooth mesh. The preview will appear to confirm.`, state: store.getState() });
+      } catch (e) {
+        return send(res, store.reject(meta, text, e instanceof Error ? e.message : 'Blend failed'));
+      }
+    }
     const parsed = parseCommand(text, store.getState().pending);
     // Anything the deterministic parser cannot handle (or a "create <thing>" that is not a primitive)
     // goes to the AI designer when it is enabled.
@@ -391,6 +403,43 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
     res.setHeader('Content-Type', EXPORT_TYPES[job.format] ?? 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${slug}.${job.format}"`);
     res.send(Buffer.from(data, 'base64'));
+  });
+
+  // ---------- Blend: Blender merges parts into one smooth, continuous mesh and sends it back ----------
+
+  app.post('/api/blend/request', (req, res) => {
+    const b = (req.body ?? {}) as { target?: unknown; detail?: unknown };
+    metaOf(req);
+    try {
+      const job = store.requestBlend(typeof b.target === 'string' ? b.target : undefined, typeof b.detail === 'number' ? b.detail : 1);
+      res.json({ ok: true, job, message: `Blender is blending "${job.target}" into one smooth mesh. A preview will appear to confirm in a few seconds.` });
+    } catch (e) {
+      res.status(422).json({ ok: false, message: e instanceof Error ? e.message : 'Blend failed' });
+    }
+  });
+
+  // The add-on uploads the blended mesh (import wire format with per-vertex colours), or the reason it failed.
+  app.post('/api/blender/blend/:id', async (req, res) => {
+    const b = (req.body ?? {}) as { error?: unknown; mesh?: unknown; width?: unknown; height?: unknown; depth?: unknown; centre?: { x?: unknown; y?: unknown; z?: unknown } };
+    const job = store.blendJob(req.params.id);
+    if (!job) return res.json({ ok: false, message: 'That blend is no longer wanted.' });
+    if (typeof b.error === 'string') { store.finishBlend(job.id, b.error); return res.json({ ok: true }); }
+    const mesh = decodeMesh(b.mesh);
+    if (typeof mesh === 'string') { store.finishBlend(job.id, mesh); return res.status(400).json({ ok: false, message: mesh }); }
+    const meshId = newMeshId();
+    await blobs.set(`import:${meshId}`, JSON.stringify(b.mesh), MESH_TTL_S);
+    const taken = new Set(store.getState().objects.filter((o) => !job.objectIds.includes(o.id)).map((o) => o.name.toLowerCase()));
+    const base = `${job.target} smooth`.slice(0, 50);
+    let name = base;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+    const c = b.centre ?? {};
+    const r = store.execute({
+      type: 'create', shape: 'import', name, meshId, replaces: job.objectIds,
+      width: b.width as number, height: b.height as number, depth: b.depth as number,
+      position: { x: c.x as number, y: c.y as number, z: c.z as number },
+    }, { source: 'manual', typedText: `blend ${job.target} into one smooth mesh (built by Blender)` });
+    store.finishBlend(job.id, r.ok ? undefined : r.message);
+    res.json({ ok: r.ok, message: r.message });
   });
 
   // ---------- "Connect" panel: how to link VoiceOS and Blender to THIS scene ----------

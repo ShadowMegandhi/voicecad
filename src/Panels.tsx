@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, ArrowRight, Ban, Box, Check, ChevronDown, ChevronRight, Circle, CircleDot, Clock, Cone, Copy, Cylinder, Egg, Folder, Group, Hexagon, Info, Package, Pill, Plus, Pyramid, Replace, ShieldCheck, Smile, Sunrise, Trash2, TriangleRight, Ungroup, X,
+  AlertTriangle, ArrowRight, Ban, Box, Check, ChevronDown, ChevronRight, Circle, CircleDot, Clock, Cone, Copy, Cylinder, Egg, Folder, Group, Hexagon, Info, Package, Pill, Plus, Pyramid, Replace, ShieldCheck, Smile, Sparkles, Sunrise, Trash2, TriangleRight, Ungroup, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DIM_KEYS, aabbHalf, surfaceArea, volume } from '../shared/geometry';
@@ -391,6 +391,7 @@ function SelectionSpecs({ selected, all }: { selected: CadObject[]; all: CadObje
       {group ? (
         <>
           <div className="actions">
+            <button className="btn" onClick={() => void api.blend(group)} title="Blender merges every part into one smooth, continuous mesh (needs Blender connected). You confirm the preview."><Sparkles size={13} /> Blend smooth</button>
             <button className="btn" onClick={() => send({ type: 'ungroup', target: group })}><Ungroup size={13} /> Ungroup</button>
             <button className="btn" onClick={() => send({ type: 'duplicate', target: group })}><Copy size={13} /> Duplicate</button>
             <button className="btn danger" onClick={() => send({ type: 'delete', target: group })}><Trash2 size={13} /> Delete</button>
