@@ -147,7 +147,10 @@ p = sync()
 objs = blender_objects()
 compare(p)
 check("monkey has Blender's Suzanne topology (507 vertices)", len(objs["obj_3"].data.vertices) == 507)
-check("monkey is red", tuple(round(c, 2) for c in objs["obj_3"].data.materials[0].diffuse_color[:3]) == (0.9, 0.28, 0.3))
+monkey_hex = next(o["color"] for o in p["objects"] if o["id"] == "obj_3")
+check("monkey is red (its VoiceCAD colour, converted to Blender's linear colour space)",
+      all(abs(a - b) < 1e-3 for a, b in zip(objs["obj_3"].data.materials[0].diffuse_color[:3], bridge.hex_to_linear(monkey_hex)[:3]))
+      and monkey_hex.lower() != "#8fa3bf", monkey_hex)
 check("object pending deletion is still present, shown red", "obj_2" in objs and objs["obj_2"].data.materials[0].diffuse_color[0] > 0.9)
 say("confirm")
 sync()
@@ -213,8 +216,9 @@ check("plate uses the shared 'VoiceCAD Wood' Principled BSDF preset",
       mat.name)
 check("wood has procedural grain driving the base colour", bsdf.inputs["Base Color"].is_linked)
 mat, bsdf = bsdf_of(objs["obj_3"])
-check("suzanne is 'VoiceCAD Metal' (metallic 1, roughness 0.25)", mat.name == "VoiceCAD Metal"
-      and abs(bsdf.inputs["Metallic"].default_value - 1) < 1e-4 and abs(bsdf.inputs["Roughness"].default_value - 0.25) < 1e-4)
+check("suzanne is metal that keeps its own red colour (metallic 1, roughness 0.25)", mat.name == "VoiceCAD Metal %s" % monkey_hex.lower()
+      and abs(bsdf.inputs["Metallic"].default_value - 1) < 1e-4 and abs(bsdf.inputs["Roughness"].default_value - 0.25) < 1e-4
+      and near(bsdf.inputs["Base Color"].default_value[:3], bridge.hex_to_linear(monkey_hex)[:3]), mat.name)
 mat, bsdf = bsdf_of(objs["obj_2"])
 trans = bsdf.inputs.get("Transmission Weight") or bsdf.inputs.get("Transmission")
 check("mounting boss is 'VoiceCAD Glass' (transmission 1, roughness 0.05)", mat.name == "VoiceCAD Glass"
