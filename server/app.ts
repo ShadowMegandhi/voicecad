@@ -2,7 +2,7 @@
 import express, { type Request } from 'express';
 import type { Command, CommandMeta, CommandResult, CommandSource } from '../shared/types';
 import { SHAPES } from '../shared/types';
-import { AI_MODEL, type Complete, aiConfigured, claudeComplete, design } from './designer';
+import { AI_MODEL, type Complete, aiConfigured, claudeComplete, design, explainAiError } from './designer';
 import { toMm } from '../shared/units';
 import { normalize, parseCommand, stripPolite } from './parser';
 import { SceneStore, type StoreEvent } from './store';
@@ -37,7 +37,7 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
       command.assumptions = [`this design was drafted by AI (${AI_MODEL}) from your request — check every size`, ...(command.assumptions ?? [])];
       return store.execute(command, meta);
     } catch (e) {
-      return store.reject(meta, text, `AI designer: ${e instanceof Error ? e.message : 'request failed'}`);
+      return store.reject(meta, text, `AI designer: ${explainAiError(e)}`);
     } finally {
       store.setAi({ busy: false });
     }
