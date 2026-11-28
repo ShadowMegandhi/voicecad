@@ -107,8 +107,23 @@ How to design
 
 If the request is not a physical object, or cannot reasonably be approximated with boxes, cylinders and spheres, set status to "clarify" and say in one short sentence what you need. Holes, cut-outs and curved free-form surfaces are not available to you; approximate or leave them out and mention it in the assumptions.`;
 
+/** A reference picture the user uploaded for the project, sent to Claude alongside the request. */
+export interface RefImage {
+  mediaType: 'image/jpeg' | 'image/png' | 'image/webp';
+  /** base64, no data: prefix */
+  data: string;
+}
+
 /** Low-level call to the model. Injected so tests can run without the network or an API key. */
-export type Complete = (user: string) => Promise<Design>;
+export type Complete = (user: string, image?: RefImage) => Promise<Design>;
+
+/** The user turn: the reference picture first (Claude reads images best before the question), then the text. */
+const userContent = (user: string, image?: RefImage) => (image
+  ? [
+    { type: 'image' as const, source: { type: 'base64' as const, media_type: image.mediaType, data: image.data } },
+    { type: 'text' as const, text: user },
+  ]
+  : user);
 
 export function claudeComplete(): Complete {
   const finish = (r: { stop_reason: string | null; parsed_output: Design | null }): Design => {
@@ -118,24 +133,24 @@ export function claudeComplete(): Complete {
   };
   if (OPENROUTER_KEY) {
     const client = new Anthropic({ baseURL: 'https://openrouter.ai/api', authToken: OPENROUTER_KEY, apiKey: null });
-    return async (user) => finish(await client.messages.parse({
+    return async (user, image) => finish(await client.messages.parse({
       model: AI_MODEL,
       max_tokens: 16000,
       output_config: { effort: EFFORT, format: zodOutputFormat(DesignSchema) },
       system: SYSTEM,
-      messages: [{ role: 'user', content: user }],
+      messages: [{ role: 'user', content: userContent(user, image) }],
     }));
   }
   // The tidied key if one is set; otherwise the SDK's own environment lookup (e.g. ANTHROPIC_AUTH_TOKEN).
   const client = ANTHROPIC_KEY ? new Anthropic({ apiKey: ANTHROPIC_KEY }) : new Anthropic();
-  return async (user) => finish(await client.beta.messages.parse({
+  return async (user, image) => finish(await client.beta.messages.parse({
     model: AI_MODEL,
     max_tokens: 16000,
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     output_config: { effort: EFFORT, format: betaZodOutputFormat(DesignSchema) },
     system: SYSTEM,
-    messages: [{ role: 'user', content: user }],
+    messages: [{ role: 'user', content: userContent(user, image) }],
   }));
 }
 
@@ -169,14 +184,21 @@ export type DesignResult = { kind: 'command'; command: Command; attempts: number
  */
 export async function design(
   request: string, sceneDescription: string, check: (c: Command) => string | null, complete: Complete, budgetMs = BUDGET_MS,
+  image?: RefImage,
 ): Promise<DesignResult> {
   const deadline = Date.now() + budgetMs;
-  let prompt = `Current scene:\n${sceneDescription}\n\nUser request:\n${request}`;
+  const refNote = image
+    ? '\n\nReference picture: the user attached the image above for this project. Use it for the object\'s parts, '
+      + 'proportions and style. Sizes the user states always win. Any size you estimate from the picture must be listed '
+      + 'in assumptions (e.g. "seat height ~450 mm, estimated from the reference picture"). If the request is unrelated '
+      + 'to the picture, ignore the picture.'
+    : '';
+  let prompt = `Current scene:\n${sceneDescription}\n\nUser request:\n${request}${refNote}`;
   let lastError = '';
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const left = deadline - Date.now();
     if (attempt > 1 && left < Math.min(RETRY_NEEDS_MS, budgetMs / 2)) throw outOfTime(budgetMs, ` (the last draft failed validation: ${lastError})`);
-    const draft = await within(complete(prompt), left, budgetMs);
+    const draft = await within(complete(prompt, image), left, budgetMs);
     if (draft.status === 'clarify') {
       return { kind: 'clarify', message: draft.clarification.trim() || 'Please describe the object and its size.' };
     }
@@ -184,7 +206,7 @@ export async function design(
     const error = check(command);
     if (!error) return { kind: 'command', command, attempts: attempt };
     lastError = error;
-    prompt = `Current scene:\n${sceneDescription}\n\nUser request:\n${request}\n\n`
+    prompt = `Current scene:\n${sceneDescription}\n\nUser request:\n${request}${refNote}\n\n`
       + `Your previous draft was rejected by the CAD engine's validation:\n${error}\n\n`
       + `Previous draft:\n${JSON.stringify(draft)}\n\nReturn a corrected design.`;
   }

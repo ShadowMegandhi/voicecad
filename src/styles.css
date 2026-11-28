@@ -465,3 +465,24 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .menu .menu-sep { padding: 6px 10px 2px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; border-top: 1px solid var(--line); margin-top: 4px; }
 .menu .export-job { padding: 4px 10px; font-size: var(--fs-sm); }
 .menu .export-job a { color: var(--accent); text-decoration: none; }
+
+/* ---------- reference picture under the command box (src/ReferenceImage.tsx) ---------- */
+.ref-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; pointer-events: auto; }
+.ref-btn { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.ref-chip { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; }
+.ref-chip img { width: 40px; height: 40px; object-fit: cover; border-radius: 4px; flex: none; }
+.ref-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-sm); }
+.ref-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-sm); }
+
+/* ---------- logo → home + "Go to your projects?" dialog (src/LeaveDialog.tsx) ---------- */
+.brand-home { background: none; border: 0; padding: 2px 6px 2px 2px; margin: 0; border-radius: 6px; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.brand-home:hover { background: var(--line); }
+.brand-home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dialog.leave { width: min(420px, calc(100vw - 32px)); }
+.dialog.leave h2 { display: flex; align-items: center; gap: 7px; text-transform: none; }
+.leave-name { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--muted); }
+.leave-name input { height: 30px; padding: 0 8px; background: rgba(0, 0, 0, 0.25); border: 1px solid var(--line-strong); border-radius: 5px; color: var(--text); font: inherit; }
+.leave-name input:focus { outline: none; border-color: var(--accent); }
+.leave-warn { display: flex; gap: 6px; align-items: flex-start; margin: 0; padding: 7px 9px; border: 1px solid var(--warn, #e0a33a); border-radius: 6px; color: var(--text); font-size: var(--fs-sm); }
+.leave-warn svg { flex: none; margin-top: 2px; color: var(--warn, #e0a33a); }
+.dialog.leave .actions .btn.primary { flex: none; }

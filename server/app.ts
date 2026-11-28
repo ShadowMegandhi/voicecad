@@ -1,8 +1,8 @@
 // Express API over the scene store. All state lives in the single SceneStore instance.
 import express, { type Request } from 'express';
-import type { Command, CommandMeta, CommandResult, CommandSource } from '../shared/types';
+import type { Command, CommandMeta, CommandResult, CommandSource, ReferenceInfo } from '../shared/types';
 import { SHAPES } from '../shared/types';
-import { AI_MODEL, type Complete, aiConfigured, claudeComplete, design, explainAiError } from './designer';
+import { AI_MODEL, type Complete, type RefImage, aiConfigured, claudeComplete, design, explainAiError } from './designer';
 import { toMm } from '../shared/units';
 import { normalize, parseCommand, stripPolite } from './parser';
 import { SceneStore, type StoreEvent } from './store';
@@ -37,6 +37,8 @@ export function memoryBlobs(): BlobStore {
 }
 
 const MESH_TTL_S = 60 * 60 * 24 * 365;
+/** Reference pictures are downscaled in the browser first; this only stops oversized uploads. */
+const MAX_REFERENCE_BYTES = 3_000_000;
 const EXPORT_TTL_S = 60 * 60 * 24;
 const EXPORT_TYPES: Record<string, string> = { glb: 'model/gltf-binary', fbx: 'application/octet-stream', obj: 'text/plain' };
 
@@ -52,6 +54,12 @@ export interface ConnectOptions {
 export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean; connect?: ConnectOptions; blobs?: BlobStore } = {}) {
   const app = express();
   const blobs = opts.blobs ?? memoryBlobs();
+  /** The project's reference picture, if one is attached. */
+  const referenceImage = async (): Promise<RefImage | undefined> => {
+    if (!store.getState().reference) return undefined;
+    const raw = await blobs.get('reference');
+    return raw ? (JSON.parse(raw) as RefImage) : undefined;
+  };
   // The AI designer is on only when a model backend is available (an API key, or one injected by tests).
   const complete = opts.complete ?? (aiConfigured() ? claudeComplete() : null);
   store.setAi({ enabled: complete !== null, model: complete ? AI_MODEL : null });
@@ -64,7 +72,7 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
     }
     store.setAi({ busy: true });
     try {
-      const result = await design(text, store.describe(), (c) => store.check(c), complete);
+      const result = await design(text, store.describe(), (c) => store.check(c), complete, undefined, await referenceImage());
       if (result.kind === 'clarify') return store.reject(meta, text, result.message);
       const command = result.command as Extract<Command, { type: 'assembly' }>;
       command.assumptions = [`this design was drafted by AI (${AI_MODEL}) from your request — check every size`, ...(command.assumptions ?? [])];
@@ -75,10 +83,11 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
       store.setAi({ busy: false });
     }
   };
-  // Blender uploads finished meshes and exported files, which are larger than any normal request.
+  // Blender uploads (finished meshes, exported files) and reference pictures are larger than any normal request.
   const smallJson = express.json({ limit: '100kb' });
   const largeJson = express.json({ limit: '6mb' });
-  app.use((req, res, next) => (req.method === 'POST' && req.path.startsWith('/api/blender/') ? largeJson : smallJson)(req, res, next));
+  const isLarge = (req: Request) => req.method === 'POST' && (req.path.startsWith('/api/blender/') || req.path === '/api/reference');
+  app.use((req, res, next) => (isLarge(req) ? largeJson : smallJson)(req, res, next));
 
   /** Build command metadata. Tool calls from the MCP server identify themselves with headers. */
   const metaOf = (req: Request, fallback: CommandSource = 'manual'): CommandMeta => {
@@ -140,7 +149,11 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
     const noSuchObject = parsed.kind === 'command' && parsed.command.type === 'modify'
       && /^(please )?(create|make|build|design|add|i want|i need|give me)\b/i.test(stripPolite(normalize(text)))
       && /^(No object named|The scene is empty)/.test(store.check(parsed.command) ?? '');
-    if (complete && text && ((parsed.kind === 'error' && parsed.unknown) || unknownShape || noSuchObject)) {
+    // With a reference picture attached, "make a desk like this" / "build what's in the picture" is a job for the
+    // AI designer (which sees the picture), not the deterministic desk/table template.
+    const fromPicture = store.getState().reference !== null
+      && /\b(like (this|that|it|the (picture|photo|image|reference))|in the (picture|photo|image|reference)|from the (picture|photo|image|reference)|based on the (picture|photo|image|reference)|this (picture|photo|image)|the reference)\b/i.test(text);
+    if (complete && text && (fromPicture || (parsed.kind === 'error' && parsed.unknown) || unknownShape || noSuchObject)) {
       return send(res, await designWithAi(text, meta));
     }
     // "build me a desk" with sizes left out. The store itself never guesses a size (create_table over MCP
@@ -209,6 +222,40 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
   });
 
   // Heartbeat from the stdio MCP server process, so the UI can show its real status.
+  // ---------- reference picture (sent to the AI designer with every design request) ----------
+
+  app.post('/api/reference', async (req, res) => {
+    const b = (req.body ?? {}) as { name?: unknown; dataUrl?: unknown; width?: unknown; height?: unknown };
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(b.dataUrl ?? ''));
+    if (!m) return res.status(400).json({ ok: false, message: 'Upload a JPEG, PNG or WebP image.' });
+    const bytes = Buffer.byteLength(m[2], 'base64');
+    if (bytes > MAX_REFERENCE_BYTES) return res.status(413).json({ ok: false, message: `That image is too large (${(bytes / 1e6).toFixed(1)} MB; max ${MAX_REFERENCE_BYTES / 1e6} MB).` });
+    const dim = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 && (v as number) <= 10000 ? (v as number) : 0);
+    const info: ReferenceInfo = {
+      name: String(b.name ?? 'reference').replace(/[^\w .()-]+/g, '').slice(0, 80) || 'reference',
+      mediaType: m[1] as ReferenceInfo['mediaType'],
+      width: dim(b.width),
+      height: dim(b.height),
+      addedAt: Date.now(),
+    };
+    await blobs.set('reference', JSON.stringify({ mediaType: info.mediaType, data: m[2] }), MESH_TTL_S);
+    store.setReference(info);
+    res.json({ ok: true, reference: info });
+  });
+
+  app.post('/api/reference/clear', (_req, res) => {
+    store.setReference(null);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/reference', async (_req, res) => {
+    const img = store.getState().reference ? await referenceImage() : undefined;
+    if (!img) return res.status(404).json({ ok: false, message: 'No reference picture.' });
+    res.setHeader('Content-Type', img.mediaType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(Buffer.from(img.data, 'base64'));
+  });
+
   // ---------- project ----------
 
   app.post('/api/project', (req, res) => {

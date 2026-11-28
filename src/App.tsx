@@ -9,6 +9,8 @@ import { BLENDER_EXPORT_FORMATS } from '../shared/types';
 import { API_BASE, api, apiUrl, download, useScene } from './api';
 import { currentProjectId, renameProject, upsertProject } from './projects';
 import { ConnectPanel } from './ConnectPanel';
+import { ReferenceImage } from './ReferenceImage';
+import { LeaveDialog } from './LeaveDialog';
 import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
 import { DrawPanel, type DrawState, addPoint, drawPoints, newDraw } from './Draw';
 import { ShapeLibrary } from './ShapeLibrary';
@@ -26,6 +28,7 @@ export default function App() {
   const [menu, setMenu] = useState<'add' | 'export' | null>(null);
   const [adding, setAdding] = useState<Shape | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [draw, setDraw] = useState<DrawState | null>(null);
   const [cmdText, setCmdText] = useState('');
   const cmdInput = useRef<HTMLInputElement>(null);
@@ -105,15 +108,25 @@ export default function App() {
     </div>
     <div className="app" onClick={() => menu && setMenu(null)}>
       <header className="toolbar">
-        <div className="brand">
-          <div className="logo"><Box size={16} /></div>
-          <div>
-            <strong>VoiceCAD</strong>
-            <small>Speak. Verify. Build.</small>
+        {API_BASE ? (
+          <button type="button" className="brand brand-home" onClick={() => setLeaving(true)} title="Back to your projects">
+            <div className="logo"><Box size={16} /></div>
+            <div>
+              <strong>VoiceCAD</strong>
+              <small>Speak. Verify. Build.</small>
+            </div>
+          </button>
+        ) : (
+          <div className="brand">
+            <div className="logo"><Box size={16} /></div>
+            <div>
+              <strong>VoiceCAD</strong>
+              <small>Speak. Verify. Build.</small>
+            </div>
           </div>
-        </div>
+        )}
         {API_BASE && (
-          <a className="tb" href="/" title="All your projects" style={{ textDecoration: 'none', color: 'var(--muted)' }}>← Projects</a>
+          <button type="button" className="tb" onClick={() => setLeaving(true)} title="All your projects" style={{ color: 'var(--muted)' }}>← Projects</button>
         )}
         <label className="project-wrap" title="Project name — saved with the project and used for export file names">
           <input
@@ -218,6 +231,7 @@ export default function App() {
         )}
         <div className="dock">
           <CommandBar text={cmdText} setText={setCmdText} inputRef={cmdInput} />
+          <ReferenceImage reference={state.reference ?? null} aiEnabled={state.ai.enabled} />
         </div>
       </main>
 
@@ -243,6 +257,7 @@ export default function App() {
       {state.ai.busy && <div className="hud pending-hud ai-hud">Claude is drafting a design… nothing is applied until you confirm</div>}
       {adding && <ShapeLibrary initial={adding} ai={state.ai} onClose={() => setAdding(null)} />}
       {connecting && <ConnectPanel mcp={state.mcp} blender={state.blender} onClose={() => setConnecting(false)} />}
+      {leaving && <LeaveDialog state={state} onClose={() => setLeaving(false)} />}
 
       <div className="toasts">
         {toasts.map((t) => (

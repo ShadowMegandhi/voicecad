@@ -7,7 +7,8 @@ import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { DIM_KEYS, aabbHalf, boxesOverlap, extents, holeLength, holeProblem, volume } from '../shared/geometry';
 import type {
   Axis, BlenderExportFormat, BlenderStatus, CadObject, Change, Command, CommandMeta, CommandResult, DimKey, Dimensions,
-  ExportJob, HistoryEntry, Hole, LengthInput, MaterialName, McpStatus, PartInput, PendingOperation, SceneState, Shape, Vec3,
+  ExportJob, HistoryEntry, Hole, LengthInput, MaterialName, McpStatus, PartInput, PendingOperation, ReferenceInfo, SceneState,
+  Shape, Vec3,
 } from '../shared/types';
 import { BLENDER_EXPORT_FORMATS, MATERIALS, MAX_BEVEL_MM, MAX_SMOOTH, SHAPES } from '../shared/types';
 import { meshKey, needsBlenderMesh } from '../shared/finish';
@@ -68,6 +69,7 @@ export class SceneStore {
   private blenderMeshes: Record<string, string> = {};
   private exports: ExportJob[] = [];
   private nextExport = 1;
+  private reference: ReferenceInfo | null = null;
 
   // ---------- persistence (hosted mode, see server/hosted.ts) ----------
 
@@ -132,6 +134,7 @@ export class SceneStore {
       projectName: this.projectName ?? 'Untitled project',
       blenderMeshes: this.currentMeshes(),
       exports: this.exports ?? [],
+      reference: this.reference ?? null,
     });
   }
 
@@ -145,6 +148,12 @@ export class SceneStore {
       if (k && needsBlenderMesh(o) && k === meshKey(o)) out[o.id] = k;
     }
     return out;
+  }
+
+  /** Attach (or with null, remove) the project's reference picture. The image bytes live in the blob store. */
+  setReference(info: ReferenceInfo | null) {
+    this.reference = info;
+    this.publish();
   }
 
   setProjectName(name: string) {

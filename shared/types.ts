@@ -154,6 +154,17 @@ export interface SceneState {
   blenderMeshes: Record<string, string>;
   /** Recent "export via Blender" jobs, newest last. */
   exports: ExportJob[];
+  /** Reference picture attached to the project; the AI designer sees it with every design request. */
+  reference: ReferenceInfo | null;
+}
+
+export interface ReferenceInfo {
+  name: string;
+  mediaType: 'image/jpeg' | 'image/png' | 'image/webp';
+  width: number;
+  height: number;
+  /** epoch ms; also used to cache-bust the thumbnail */
+  addedAt: number;
 }
 
 /** Structured commands — the single validated pipeline for voice, text and manual input. */
