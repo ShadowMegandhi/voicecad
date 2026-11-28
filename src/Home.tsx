@@ -6,6 +6,7 @@ import {
   DEFAULT_PROJECT_NAME, loadProjects, newProjectId, parseProjectRef, removeProject, renameProject, upsertProject,
   type SavedProject,
 } from './projects';
+import { HomeModel } from './HomeModel';
 import './home.css';
 
 interface Summary {
@@ -79,10 +80,13 @@ function Hero({ onCreated }: { onCreated: (p: SavedProject[]) => void }) {
 
   return (
     <section className="home-hero">
+      <div className="home-copy">
       <div className="home-brand">
         <div className="logo"><Box size={18} /></div>
-        <h1>VoiceCAD <span>— Speak. Verify. Build.</span></h1>
+        <span className="home-wordmark">VoiceCAD</span>
+        <span className="home-tagline">Speak. Verify. Build.</span>
       </div>
+      <h1 className="home-headline">Thought becomes geometry.</h1>
       <p className="home-pitch">
         Describe a part out loud, check every change before it lands, and come away with a model you can print or render.
       </p>
@@ -108,6 +112,8 @@ function Hero({ onCreated }: { onCreated: (p: SavedProject[]) => void }) {
         </button>
       )}
       {error && <p className="home-error" role="alert">{error}</p>}
+      </div>
+      <HomeModel />
     </section>
   );
 }
