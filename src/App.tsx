@@ -5,13 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import { exportStl } from '../shared/stl';
 import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
 import { api, apiUrl, download, useScene } from './api';
-<<<<<<< Updated upstream
+import { ConnectPanel } from './ConnectPanel';
 import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
 import { ShapeLibrary } from './ShapeLibrary';
-=======
-import { ConnectPanel } from './ConnectPanel';
-import { GuardPanel, History, Inspector, ObjectTree, SHAPE_ICON } from './Panels';
->>>>>>> Stashed changes
 import { Viewport, type ViewName, type ViewRequest } from './Viewport';
 
 const VIEWS: { name: ViewName; label: string }[] = [
@@ -25,13 +21,10 @@ export default function App() {
   const [project, setProject] = useState('Untitled project');
   const [menu, setMenu] = useState<'add' | 'export' | null>(null);
   const [adding, setAdding] = useState<Shape | null>(null);
-<<<<<<< Updated upstream
   const [cmdText, setCmdText] = useState('');
   const cmdInput = useRef<HTMLInputElement>(null);
   const useExample = (text: string) => { setCmdText(text); cmdInput.current?.focus(); };
-=======
   const [connecting, setConnecting] = useState(false);
->>>>>>> Stashed changes
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -149,7 +142,6 @@ export default function App() {
       </aside>
 
       <footer className="bottom">
-<<<<<<< Updated upstream
         <div className="scene-info">
           <span>mm</span>
           <span className="opt">grid 10 / 50 mm</span>
@@ -160,11 +152,7 @@ export default function App() {
             ? <span className="pending-note">1 change awaiting confirmation</span>
             : <span className="ready-note">Ready</span>}
         </div>
-        <IntegrationStatus mcp={state.mcp} blender={state.blender} ai={state.ai} revision={state.revision} live={live} />
-=======
-        <CommandBar />
         <IntegrationStatus mcp={state.mcp} blender={state.blender} ai={state.ai} revision={state.revision} live={live} onConnect={() => setConnecting(true)} />
->>>>>>> Stashed changes
       </footer>
       {connecting && <ConnectPanel mcp={state.mcp} blender={state.blender} onClose={() => setConnecting(false)} />}
 
@@ -234,31 +222,16 @@ function IntegrationStatus({ mcp, blender, ai, revision, live, onConnect }: { mc
     : mcp.processAlive ? 'no tool calls yet' : 'click to connect';
   const allLinked = mcp.processAlive && blender.connected;
   return (
-<<<<<<< Updated upstream
     <div className="status-bar" title={`${headline} · ${detail} · Backend ${live ? 'live' : 'reconnecting…'}`}>
-      <span className={`dot ${tone}`} />
-      <span className="status-text"><b>{headline}</b><span className="detail"> · {detail}</span></span>
-      <span className="divider" />
-      <span className={`dot ${blender.connected ? 'ok' : blender.lastSeenAt ? 'warn' : 'off'}`} />
-      <span className="status-text" title="Driven by the VoiceCAD add-on polling from inside Blender">
-        {blender.connected
-          ? <><b>Blender {blender.version ?? ''} linked</b> · {blender.appliedRevision === revision ? 'in sync' : 'syncing…'}</>
-          : blender.lastSeenAt ? 'Blender link lost' : 'Blender not linked'}
-      </span>
-      <span className="divider" />
-      <span className={`dot ${ai.busy ? 'warn' : ai.enabled ? 'ok' : 'off'}`} />
-      <span title={ai.enabled ? `Free-form requests are drafted by ${ai.model} and always need confirmation` : 'Off: put OPENROUTER_API_KEY or ANTHROPIC_API_KEY in .env and restart to enable'}>
-=======
-    <div className="status-bar">
       {!allLinked && <button className="btn primary connect-btn" type="button" onClick={onConnect}>Connect</button>}
       <button type="button" className="status-link" onClick={onConnect} title="How to connect VoiceOS to this scene">
         <span className={`dot ${tone}`} />
-        <span><b>{headline}</b> · {detail}</span>
+        <span className="status-text"><b>{headline}</b><span className="detail"> · {detail}</span></span>
       </button>
       <span className="divider" />
       <button type="button" className="status-link" onClick={onConnect} title="Driven by the VoiceCAD add-on polling from inside Blender. Click to connect.">
         <span className={`dot ${blender.connected ? 'ok' : blender.lastSeenAt ? 'warn' : 'off'}`} />
-        <span>
+        <span className="status-text">
           {blender.connected
             ? <><b>Blender {blender.version ?? ''} linked</b> · {blender.appliedRevision === revision ? 'in sync' : 'syncing…'}</>
             : blender.lastSeenAt ? 'Blender link lost' : 'Blender not linked'}
@@ -267,7 +240,6 @@ function IntegrationStatus({ mcp, blender, ai, revision, live, onConnect }: { mc
       <span className="divider" />
       <span className={`dot ${ai.busy ? 'warn' : ai.enabled ? 'ok' : 'off'}`} />
       <span title={ai.enabled ? `Free-form requests are drafted by ${ai.model} and always need confirmation` : 'The server has no AI key (OPENROUTER_API_KEY). Describe parts yourself, or ask the site owner to add one.'}>
->>>>>>> Stashed changes
         {ai.busy ? <b>AI designing…</b> : ai.enabled ? 'AI designer on' : 'AI designer off'}
       </span>
       <span className="divider" />

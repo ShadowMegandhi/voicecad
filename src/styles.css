@@ -22,6 +22,8 @@
   --danger: #f0566a;
   --select: #e8edf2;
   /* legacy aliases used by a few rules */
+  --line-2: var(--line-strong);
+  --panel-2: var(--raised);
   --cyan: var(--accent);
   --red: var(--danger);
   --amber: var(--warn);
@@ -259,7 +261,6 @@ input:focus-visible, select:focus-visible { outline: none; }
 .num.wide { height: 36px; }
 .num.wide span { width: 76px; font-size: var(--fs-sm); }
 .num.wide input { text-align: left; }
-<<<<<<< Updated upstream
 dl { display: grid; grid-template-columns: 92px 1fr; gap: 6px 8px; margin: 0; align-items: center; }
 dt { color: var(--muted); font-size: var(--fs-sm); }
 dd { margin: 0; display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; flex-wrap: wrap; }
@@ -269,57 +270,11 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .hole-row { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .hole-row .muted { margin-left: auto; font-size: var(--fs-xs); }
 .hole-form { display: flex; gap: 6px; }
-=======
-dl { display: grid; grid-template-columns: 86px 1fr; gap: 5px 8px; margin: 0; align-items: center; }
-dt { color: var(--muted); }
-dd { margin: 0; display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; flex-wrap: wrap; }
-input[type='color'] { width: 26px; height: 20px; padding: 0; border: 1px solid var(--line-2); border-radius: 3px; background: none; }
-
-/* ---------- viewport ---------- */
-.viewport { grid-area: view; position: relative; min-width: 0; min-height: 0; background: #0b1220; }
-.hud {
-  position: absolute; left: 10px; bottom: 10px; padding: 4px 8px; border-radius: 4px;
-  background: rgba(10, 15, 26, 0.72); border: 1px solid var(--line); color: var(--muted); font-size: 10.5px; pointer-events: none;
-}
-.pending-hud { left: 50%; top: 10px; bottom: auto; transform: translateX(-50%); color: var(--cyan); border-color: rgba(34, 211, 238, 0.5); }
-.ax { font-weight: 700; }
-.ax.x { color: #f87171; } .ax.y { color: #4ade80; } .ax.z { color: #60a5fa; }
-.dim-label {
-  white-space: nowrap; padding: 1px 6px; border-radius: 3px; font: 600 11px/1.4 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  background: rgba(10, 15, 26, 0.88); border: 1px solid #475569; color: #f1f5f9; user-select: none;
-}
-.dim-label.pending { border: 1px dashed var(--cyan); color: var(--cyan); background: rgba(4, 28, 36, 0.92); }
-.dim-label em { font-style: normal; font-weight: 400; font-size: 9px; margin-left: 5px; text-transform: uppercase; letter-spacing: 0.06em; opacity: 0.85; }
-
-/* ---------- bottom bar ---------- */
-.bottom {
-  grid-area: bottom; display: flex; align-items: center; gap: 12px; padding: 0 10px;
-  background: var(--panel); border-top: 1px solid var(--line);
-}
-.cmd { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; }
-.cmd-label { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
-.cmd input {
-  flex: 1; min-width: 0; height: 26px; padding: 0 9px; background: #0a1120; border: 1px solid var(--line); border-radius: 5px; outline: none;
-}
-.cmd input:focus { border-color: var(--cyan); }
-.status-bar { display: flex; align-items: center; gap: 7px; color: var(--muted); white-space: nowrap; font-size: 11px; }
-.status-bar b { color: var(--text); font-weight: 600; }
-.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.dot.ok { background: var(--green); box-shadow: 0 0 6px rgba(52, 211, 153, 0.7); }
-.dot.warn { background: var(--amber); }
-.dot.off { background: #475569; }
-.divider { width: 1px; height: 16px; background: var(--line); margin: 0 3px; }
-
-/* ---------- dialog + toasts ---------- */
-.scrim { position: fixed; inset: 0; background: rgba(3, 7, 14, 0.6); display: grid; place-items: center; z-index: 50; }
-.dialog { width: 300px; padding: 14px; display: flex; flex-direction: column; gap: 8px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6); }
-.dialog h2 { margin: 0 0 4px; font-size: 13px; }
-
 /* Connect dialog + clickable status items */
 .status-link { display: inline-flex; align-items: center; gap: 7px; padding: 2px 4px; margin: 0; background: none; border: 0; border-radius: 4px; color: inherit; font: inherit; cursor: pointer; }
 .status-link:hover { background: rgba(148, 163, 184, 0.12); color: var(--text); }
-.connect-btn { padding: 2px 10px; font-size: 11px; }
-.dialog.connect { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; font-size: 12px; line-height: 1.5; }
+.connect-btn { height: 20px; padding: 0 10px; font-size: var(--fs-xs); flex: none; }
+.dialog.connect { width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; font-size: var(--fs); line-height: 1.5; }
 .dialog.connect section { padding: 8px 0; border-top: 1px solid var(--line-2); }
 .dialog.connect h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; font-size: 12px; }
 .dialog.connect ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
@@ -328,29 +283,6 @@ input[type='color'] { width: 26px; height: 20px; padding: 0; border: 1px solid v
 .copy-field code { flex: 1; min-width: 0; padding: 5px 7px; overflow-x: auto; white-space: nowrap; background: rgba(3, 7, 14, 0.5); border: 1px solid var(--line-2); border-radius: 4px; font-size: 11px; }
 .copy-field .btn { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .error-text { color: var(--red, #f87171); }
-.toasts { position: fixed; top: 54px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; z-index: 60; pointer-events: none; }
-.toast {
-  pointer-events: auto; display: flex; align-items: center; gap: 8px; max-width: 520px; padding: 8px 12px; border-radius: 6px; cursor: pointer;
-  background: #1a1420; border: 1px solid var(--red); color: #ffe4e6; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); font-size: 12.5px;
-  animation: drop 0.18s ease-out;
-}
-.toast svg:first-child { color: var(--red); flex: none; }
-.toast svg:last-child { opacity: 0.5; flex: none; }
-.toast.warn { background: #1f1a10; border-color: var(--amber); color: #fef3c7; }
-.toast.warn svg:first-child { color: var(--amber); }
-.toast.info { background: var(--panel-2); border-color: var(--cyan); color: var(--text); }
-.toast.info svg:first-child { color: var(--cyan); }
-@keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
-
-::-webkit-scrollbar { width: 8px; }
-::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
-
-/* ---------- holes ---------- */
-.specs h3 .count { margin-left: 4px; }
-.hole-row { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
-.hole-row .muted { margin-left: auto; font-size: 10.5px; }
-.hole-form { display: flex; gap: 5px; }
->>>>>>> Stashed changes
 .hole-form .num { flex: 1; }
 .hole-form .num input { text-align: left; }
 
