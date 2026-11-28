@@ -51,7 +51,7 @@ describe('reference picture', () => {
       const r = await (await post('/api/text', { text: 'make a desk like this' })).json();
       expect(r).toMatchObject({ ok: true, outcome: 'pending' });
       expect(seen.at(-1)?.image).toEqual({ mediaType: 'image/png', data: PNG });
-      expect(seen.at(-1)?.prompt).toMatch(/Reference picture/);
+      expect(seen.at(-1)?.prompt).toMatch(/reference picture/i);
     } finally { close(); }
   });
 

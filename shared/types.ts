@@ -41,6 +41,8 @@ export interface CadObject {
   group?: string;
   /** For an imported model (shape "import"): id of its mesh, stored beside the project. */
   meshId?: string;
+  /** Only on a PROPOSED blended model: ids of the parts it replaces when confirmed. Never on committed objects. */
+  replaces?: string[];
   /** Surface material (Blender applies a real material; the web shows a matching look). */
   material?: MaterialName;
   /** Rounded edges: bevel width in mm, built by Blender's Bevel modifier. 0 / missing = sharp. */
@@ -58,6 +60,18 @@ export const MAX_SMOOTH = 3;
 /** File formats Blender exports for the user ("Export → … via Blender"). */
 export const BLENDER_EXPORT_FORMATS = ['glb', 'fbx', 'obj'] as const;
 export type BlenderExportFormat = (typeof BLENDER_EXPORT_FORMATS)[number];
+
+export interface BlendJob {
+  id: string;
+  /** Name shown to the user (the design or object being blended). */
+  target: string;
+  objectIds: string[];
+  /** 0.5 (coarser, smoother) … 2 (finer). */
+  detail: number;
+  status: 'waiting' | 'failed';
+  message?: string;
+  requestedAt: number;
+}
 
 export interface ExportJob {
   id: string;
@@ -156,6 +170,8 @@ export interface SceneState {
   blenderMeshes: Record<string, string>;
   /** Recent "export via Blender" jobs, newest last. */
   exports: ExportJob[];
+  /** "Blend into one smooth mesh" jobs Blender is working on or has failed. */
+  blends: BlendJob[];
   /** Reference picture attached to the project; the AI designer sees it with every design request. */
   reference: ReferenceInfo | null;
 }
@@ -191,7 +207,7 @@ export type PartInput = LengthInput & {
 };
 
 export type Command =
-  | ({ type: 'create'; shape: string; name?: string; position?: Partial<Vec3>; color?: string; meshId?: string } & LengthInput)
+  | ({ type: 'create'; shape: string; name?: string; position?: Partial<Vec3>; color?: string; meshId?: string; replaces?: string[] } & LengthInput)
   | ({ type: 'modify'; target?: string } & LengthInput)
   | { type: 'move'; target?: string; x?: number; y?: number; z?: number; relative?: boolean; unit?: string }
   | { type: 'rotate'; target?: string; axis: string; angle: number; relative?: boolean }

@@ -7,7 +7,7 @@ import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { DIM_KEYS, aabbHalf, boxesOverlap, extents, holeLength, holeProblem, volume } from '../shared/geometry';
 import type {
   Axis, BlenderExportFormat, BlenderStatus, CadObject, Change, Command, CommandMeta, CommandResult, DimKey, Dimensions,
-  ExportJob, HistoryEntry, Hole, LengthInput, MaterialName, McpStatus, PartInput, PendingOperation, ReferenceInfo, SceneState,
+  BlendJob, ExportJob, HistoryEntry, Hole, LengthInput, MaterialName, McpStatus, PartInput, PendingOperation, ReferenceInfo, SceneState,
   Shape, Vec3,
 } from '../shared/types';
 import { BLENDER_EXPORT_FORMATS, MATERIALS, MAX_BEVEL_MM, MAX_SMOOTH, SHAPES } from '../shared/types';
@@ -28,7 +28,8 @@ interface Snapshot {
 }
 
 const MCP_ALIVE_MS = 8000;
-const BLENDER_ALIVE_MS = 4000;
+// Generous on purpose: a slow request (AI design, big upload, a cold start on the hosted site) must not show "link lost".
+const BLENDER_ALIVE_MS = 20000;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const COUNT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const list = (items: string[]) =>
@@ -70,6 +71,8 @@ export class SceneStore {
   private blenderMeshes: Record<string, string> = {};
   private exports: ExportJob[] = [];
   private nextExport = 1;
+  private blends: BlendJob[] = [];
+  private nextBlend = 1;
   private reference: ReferenceInfo | null = null;
 
   // ---------- persistence (hosted mode, see server/hosted.ts) ----------
@@ -135,6 +138,7 @@ export class SceneStore {
       projectName: this.projectName ?? 'Untitled project',
       blenderMeshes: this.currentMeshes(),
       exports: this.exports ?? [],
+      blends: this.blends ?? [],
       reference: this.reference ?? null,
     });
   }
@@ -171,6 +175,38 @@ export class SceneStore {
     this.blenderMeshes = { ...(this.blenderMeshes ?? {}), [objectId]: key };
     this.publish();
     return true;
+  }
+
+  /**
+   * Ask Blender to blend a design (or one object) into ONE smooth, continuous mesh. Blender does the work and
+   * sends the result back; it then arrives as a normal proposal that replaces the original parts on confirm.
+   */
+  requestBlend(target: string | undefined, detail = 1): BlendJob {
+    if (this.pending) throw new CadError('Confirm or cancel the pending change first.');
+    if (!this.blenderStatus().connected) throw new CadError('Blending is done by Blender. Connect Blender first (Connect in the status bar).');
+    const selected = this.objects.filter((o) => (this.selectedIds ?? []).includes(o.id));
+    const members = target?.trim()
+      ? this.groupMembers(target) ?? [this.resolve(target)]
+      : selected.length ? selected : this.objects.filter((o) => o.id === this.selectedId);
+    if (members.length === 0) throw new CadError('Say what to blend, e.g. "blend the robot", or select the parts first.');
+    if (!Number.isFinite(detail) || detail < 0.5 || detail > 2) throw new CadError('Detail must be between 0.5 and 2.');
+    const name = members.length === 1 ? members[0].name : members[0].group && members.every((m) => m.group === members[0].group) ? members[0].group! : `${members.length} parts`;
+    const job: BlendJob = { id: `blend_${this.nextBlend = (this.nextBlend ?? 1) + 1}`, target: name, objectIds: members.map((m) => m.id), detail, status: 'waiting', requestedAt: Date.now() };
+    this.blends = [...(this.blends ?? []).filter((j) => j.status === 'waiting').slice(-2), job];
+    this.publish();
+    return job;
+  }
+
+  /** The waiting blend job with this id, if any. */
+  blendJob(id: string): BlendJob | undefined {
+    return (this.blends ?? []).find((j) => j.id === id && j.status === 'waiting');
+  }
+
+  /** Close a blend job: remove it on success, or keep it as failed with the reason. */
+  finishBlend(id: string, error?: string) {
+    this.blends = (this.blends ?? []).flatMap((j) => (j.id !== id ? [j] : error ? [{ ...j, status: 'failed' as const, message: error.slice(0, 200) }] : []));
+    this.publish();
+    if (error) this.emit({ type: 'notice', level: 'error', message: `Blend failed: ${error}` });
   }
 
   requestExport(format: string): ExportJob {
@@ -341,7 +377,8 @@ export class SceneStore {
     const p = this.pending;
     const deleting = deletingIdsOf(p, this.objects);
     // The add-on only re-reads the scene when this key changes, so it covers export requests and mesh requests too.
-    const waiting = (this.exports ?? []).filter((j) => j.status === 'waiting').map((j) => j.id).join(',');
+    const blending = (this.blends ?? []).filter((j) => j.status === 'waiting');
+    const waiting = [...(this.exports ?? []).filter((j) => j.status === 'waiting'), ...blending].map((j) => j.id).join(',');
     const wanted = this.objects.filter((o) => needsBlenderMesh(o) && this.blenderMeshes?.[o.id] !== meshKey(o)).map((o) => o.id).join(',');
     return structuredClone({
       key: `${this.revision}:${p?.id ?? '-'}:${waiting}:${wanted}`,
@@ -356,6 +393,7 @@ export class SceneStore {
       })),
       previews: ghostsOf(p),
       exports: (this.exports ?? []).filter((j) => j.status === 'waiting'),
+      blends: blending,
     });
   }
 
@@ -610,8 +648,9 @@ export class SceneStore {
         const obj: CadObject = {
           id: `obj_${this.nextObject}`, name, shape, dimensions, position, rotation: { x: 0, y: 0, z: 0 }, color, holes: [],
           ...(meshId ? { meshId } : {}),
+          ...(meshId && Array.isArray(cmd.replaces) && cmd.replaces.length ? { replaces: cmd.replaces.filter((id) => this.objects.some((o) => o.id === id)) } : {}),
         };
-        return this.newObjectOp(meta, obj, shape === 'import' ? 'Import' : 'Create');
+        return this.newObjectOp(meta, obj, shape === 'import' ? (obj.replaces?.length ? `Blend ${obj.replaces.length} part${obj.replaces.length === 1 ? '' : 's'} into smooth` : 'Import') : 'Create');
       }
 
       case 'table': {
@@ -1078,7 +1117,9 @@ export class SceneStore {
       this.objects = this.objects.filter((o) => o.id !== op.targetId);
       if (this.selectedId === op.targetId) this.selectedId = null;
     } else if (op.kind === 'create') {
-      this.objects = [...this.objects, structuredClone(op.after!)];
+      // A blended model replaces the parts it was made from (one undo step restores them).
+      const { replaces, ...created } = structuredClone(op.after!);
+      this.objects = [...this.objects.filter((o) => !replaces?.includes(o.id)), created];
       this.selectedId = op.after!.id;
     } else {
       this.objects = this.objects.map((o) => (o.id === op.targetId ? structuredClone(op.after!) : o));

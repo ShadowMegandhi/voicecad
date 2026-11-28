@@ -12,11 +12,14 @@ export const MESH_ID_RE = /^[a-z0-9]{8,24}$/;
 export interface ImportedMeshWire {
   positions: string;
   indices: string;
+  /** Optional per-vertex colour: base64 of 3 bytes (sRGB r, g, b) per vertex. Blended models use it. */
+  colors?: string;
 }
 
 export interface ImportedMesh {
   positions: Float32Array;
   indices: Uint32Array;
+  colors?: Uint8Array;
 }
 
 const toBytes = (b64: string): Uint8Array => {
@@ -59,7 +62,11 @@ export function decodeMesh(wire: unknown): ImportedMesh | string {
     if (!(v >= -0.501 && v <= 0.501)) return 'The model data is damaged (points outside the model\'s own box).';
   }
   for (let i = 0; i < indices.length; i++) if (indices[i] >= count) return 'The model data is damaged (bad triangle).';
-  return { positions, indices };
+  if (w.colors === undefined) return { positions, indices };
+  if (typeof w.colors !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(w.colors)) return 'The model colours are damaged.';
+  const colors = toBytes(w.colors).slice();
+  if (colors.length !== count * 3) return 'The model colours do not match its points.';
+  return { positions, indices, colors };
 }
 
 // Meshes already loaded in this process (browser tab), by mesh id. shared/stl.ts reads it when building geometry.

@@ -40,6 +40,15 @@ export const api = {
   redo: () => post('/api/redo', { source: 'manual' }),
   setPrecision: (precision: boolean) => post('/api/mode', { precision }),
   /** Ask Blender to export the design; the job shows up in state.exports, then as a download. */
+  /** Ask Blender to blend a design / object / the selection into one smooth mesh; the preview arrives as a proposal. */
+  blend: async (target?: string, detail?: number) => {
+    const res = await fetch(apiUrl('/api/blend/request'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target, detail }),
+    });
+    const data = await res.json().catch(() => null) as { ok?: boolean; message?: string } | null;
+    window.dispatchEvent(new CustomEvent(data?.ok ? 'voicecad-info' : 'voicecad-notice', { detail: data?.message ?? `Blend failed (HTTP ${res.status}).` }));
+    return data;
+  },
   exportViaBlender: async (format: string) => {
     const res = await fetch(apiUrl('/api/export/request'), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ format }),

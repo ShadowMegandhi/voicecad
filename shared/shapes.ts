@@ -82,14 +82,14 @@ export const SHAPE_DEFS = {
   },
   hemisphere: {
     label: 'Hemisphere', category: 'Advanced', description: 'Dome: half a sphere with a flat base.', dims: ['diameter'],
-    hint: 'diameter (height is half of it)', blender: false,
+    hint: 'diameter (height is half of it)', blender: true,
     extents: (d) => ({ x: d.diameter!, y: d.diameter! / 2, z: d.diameter! }),
     volume: (d) => (2 / 3) * PI * (d.diameter! / 2) ** 3,
     area: (d) => 3 * PI * (d.diameter! / 2) ** 2,
   },
   capsule: {
     label: 'Capsule', category: 'Advanced', description: 'Cylinder with hemispherical ends.', dims: ['diameter', 'height'],
-    hint: 'diameter, overall height (Y) including both rounded ends', blender: false,
+    hint: 'diameter, overall height (Y) including both rounded ends', blender: true,
     extents: (d) => ({ x: d.diameter!, y: d.height!, z: d.diameter! }),
     volume: (d) => { const r = d.diameter! / 2; return PI * r * r * (d.height! - d.diameter!) + (4 / 3) * PI * r ** 3; },
     area: (d) => { const r = d.diameter! / 2; return 2 * PI * r * (d.height! - d.diameter!) + 4 * PI * r * r; },
@@ -97,7 +97,7 @@ export const SHAPE_DEFS = {
   },
   prism: {
     label: 'Hexagonal prism', category: 'Advanced', description: 'Six-sided bar, like hex stock.', dims: ['diameter', 'height'],
-    hint: 'diameter across corners, height (Y)', blender: false,
+    hint: 'diameter across corners, height (Y)', blender: true,
     // Corners lie along Z; across the flats (X) it is √3/2 of the corner diameter.
     extents: (d) => ({ x: (Math.sqrt(3) / 2) * d.diameter!, y: d.height!, z: d.diameter! }),
     volume: (d) => HEX * (d.diameter! / 2) ** 2 * d.height!,

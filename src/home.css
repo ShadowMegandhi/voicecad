@@ -192,6 +192,12 @@
 .home-open-file .btn { flex: none; }
 .home-hint { flex: 1; min-width: 220px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
 
+/* Set up once (VoiceOS link + Blender add-on) */
+.home-setup { margin-top: 12px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; }
+.home-setup p { margin: 8px 0 6px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
+.home-setup a.btn { display: inline-flex; text-decoration: none; }
+.home-setup input { font-family: var(--mono); font-size: 12px; }
+
 /* ---------- load-in (keyframes define only the start, so everything lands visible) ---------- */
 @keyframes h-rise { from { opacity: 0; transform: translateY(12px); } }
 @keyframes h-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }

@@ -487,3 +487,13 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .leave-warn { display: flex; gap: 6px; align-items: flex-start; margin: 0; padding: 7px 9px; border: 1px solid var(--warn, #e0a33a); border-radius: 6px; color: var(--text); font-size: var(--fs-sm); }
 .leave-warn svg { flex: none; margin-top: 2px; color: var(--warn, #e0a33a); }
 .dialog.leave .actions .btn.primary { flex: none; }
+
+/* ---------- real connection check marks (src/ToolsStatus.tsx) ---------- */
+.tool-status-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.tool-status { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: var(--fs-sm); line-height: 1.45; color: var(--muted); }
+.tool-status svg { flex: none; margin-top: 1px; color: var(--muted); }
+.tool-status b { color: var(--text); font-weight: 600; }
+.tool-status.ok { border-color: #2f9e6e; background: rgba(47, 158, 110, 0.10); }
+.tool-status.ok svg { color: #3ecf8e; }
+.tool-status.was { border-color: #b98a2e; background: rgba(224, 163, 58, 0.08); }
+.tool-status.was svg { color: #e0a33a; }

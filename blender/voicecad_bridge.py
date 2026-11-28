@@ -39,7 +39,7 @@ from mathutils import Matrix, Vector
 COLLECTION = "VoiceCAD"
 PREVIEW_ID = "__preview__"
 # Shapes this add-on can build. Keep in step with `blender: true` in shared/shapes.ts.
-BLENDER_SHAPES = ("box", "cylinder", "sphere", "monkey", "cone", "pyramid", "wedge", "ellipsoid", "import")
+BLENDER_SHAPES = ("box", "cylinder", "sphere", "monkey", "cone", "pyramid", "wedge", "ellipsoid", "import", "capsule", "hemisphere", "prism")
 SUZANNE_HEIGHT = 1.96875  # bounding-box height of bmesh's monkey, in Blender units
 CYAN = (0.13, 0.83, 0.93, 1.0)
 RED = (0.96, 0.25, 0.37, 1.0)
@@ -77,8 +77,12 @@ def extents(data):
     if shape == "monkey":
         k = d["height"] / SUZANNE_HEIGHT
         return {"x": 2.734375 * k, "y": d["height"], "z": 1.703125 * k}
-    if shape == "cone":
+    if shape in ("cone", "capsule"):
         return {"x": d["diameter"], "y": d["height"], "z": d["diameter"]}
+    if shape == "hemisphere":
+        return {"x": d["diameter"], "y": d["diameter"] / 2, "z": d["diameter"]}
+    if shape == "prism":
+        return {"x": 0.8660254037844386 * d["diameter"], "y": d["height"], "z": d["diameter"]}
     if shape in ("pyramid", "wedge", "ellipsoid", "import"):
         return {"x": d["width"], "y": d["height"], "z": d["depth"]}
     raise ValueError("Unsupported shape: %r" % shape)
@@ -110,6 +114,28 @@ def build_mesh(mesh, data):
     elif shape == "ellipsoid":
         bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=0.5)
         bmesh.ops.scale(bm, vec=(d["width"], d["depth"], d["height"]), verts=bm.verts)
+    elif shape == "capsule":
+        # A sphere pulled apart along Z (up) with a cylinder covering the straight middle. Overall height = d["height"].
+        r = d["diameter"] / 2
+        half = max(d["height"] / 2 - r, 0.0)
+        bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=r)
+        for v in bm.verts:
+            v.co.z += half if v.co.z >= 0 else -half
+        if half > 0:
+            bmesh.ops.create_cone(bm, cap_ends=False, segments=48, radius1=r, radius2=r, depth=2 * half)
+    elif shape == "hemisphere":
+        # Dome with a flat base; the object's centre is the middle of its bounding box (height = radius).
+        r = d["diameter"] / 2
+        bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=r)
+        geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
+        cut = bmesh.ops.bisect_plane(bm, geom=geom, plane_co=(0, 0, 0), plane_no=(0, 0, 1), clear_inner=True)
+        rim = [e for e in cut["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
+        if rim:
+            bmesh.ops.holes_fill(bm, edges=rim, sides=len(rim) + 1)
+        bmesh.ops.translate(bm, vec=(0, 0, -r / 2), verts=bm.verts)
+    elif shape == "prism":
+        # Hexagonal bar. In VoiceCAD its corners lie along Z (Blender Y); across the flats is X.
+        bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=6, radius1=d["diameter"] / 2, radius2=d["diameter"] / 2, depth=d["height"])
     elif shape in ("pyramid", "wedge"):
         # Blender axes here: X = width, Y = depth, Z = height (same mapping as the box above).
         x, y, z = d["width"] / 2, d["depth"] / 2, d["height"] / 2
@@ -126,7 +152,7 @@ def build_mesh(mesh, data):
     else:
         bm.free()
         raise ValueError("Unsupported shape: %r" % shape)
-    smooth = shape in ("sphere", "monkey", "ellipsoid")
+    smooth = shape in ("sphere", "monkey", "ellipsoid", "capsule", "hemisphere")
     for face in bm.faces:
         face.smooth = smooth
     bm.to_mesh(mesh)
@@ -516,6 +542,34 @@ def setup_units(scene):
 # (server/app.ts replaces that exact quoted string). LOCAL_URL is built in two parts so the swap leaves it alone.
 DEFAULT_URL = "http://127.0.0.1:8787"
 LOCAL_URL = "http://127.0.0.1" + ":8787"
+# Filled in when the add-on is downloaded from the website: a private code shared with the browser it was
+# downloaded in. With it, Blender connects by itself and FOLLOWS whichever project that browser has open -
+# install once, nothing to paste or re-download for a new project.
+LINK_CODE = ""
+FOLLOW_EVERY_S = 3.0
+FOLLOW_FRESH_S = 150.0  # the browser counts as "has a project open" this long after its last ping
+
+
+def site_root():
+    """https://host of the website this add-on came from, or None for the local app."""
+    import re
+    m = re.match(r"^(https?://[^/]+)/s/[a-z0-9]+/?$", DEFAULT_URL)
+    return m.group(1) if m else None
+
+
+def follow_once(timeout=6.0):
+    """Ask the website which project the paired browser has open. Returns its backend URL, or None."""
+    root = site_root()
+    if not (LINK_CODE and root):
+        return None
+    # The version header tells the website "Blender is running", which it shows as a check mark.
+    req = urllib.request.Request("%s/api/link/%s" % (root, LINK_CODE), headers={"X-Blender-Version": bpy.app.version_string})
+    with urllib.request.urlopen(req, timeout=timeout) as res:
+        info = json.loads(res.read().decode("utf-8"))
+    sid = info.get("sid")
+    if not sid or float(info.get("age", 1e9)) > FOLLOW_FRESH_S:
+        return None
+    return "%s/s/%s" % (root, sid)
 
 
 def effective_url(scene_value):
@@ -527,7 +581,10 @@ def effective_url(scene_value):
 
 
 class Link:
-    url = DEFAULT_URL
+    url = DEFAULT_URL  # None while waiting (auto mode) for the browser to open a project
+    following = False  # True when started automatically / with a link code: follow the browser's open project
+    last_follow = 0.0
+    units_url = None  # the project whose scene units have been set up
     running = False
     thread = None
     inbox = queue.Queue()
@@ -554,17 +611,50 @@ def poll_once(timeout=2.0):
     return payload
 
 
+def _switch_project(url):
+    """Poll thread: start mirroring another project (the one the browser just opened)."""
+    Link.url = url
+    Link.key = ""
+    Link.applied_revision = None
+    with Results.lock:
+        Results.uploaded.clear()
+        Results.queued.clear()
+        Results.exports_handled.clear()
+    while not Link.inbox.empty():
+        Link.inbox.get_nowait()
+    Link.status = "Connecting to the project open in your browser…"
+
+
+def _follow_step():
+    """Poll thread: every few seconds, check which project the paired browser has open and switch to it."""
+    if not Link.following or time.time() - Link.last_follow < FOLLOW_EVERY_S:
+        return
+    Link.last_follow = time.time()
+    try:
+        target = follow_once()
+    except (urllib.error.URLError, OSError, ValueError):
+        return
+    if target and target != Link.url:
+        _switch_project(target)
+
+
 def _poll_loop():
     while Link.running:
+        _follow_step()
+        if Link.url is None:
+            Link.status = "Ready - open a project at %s and it appears here" % (site_root() or "VoiceCAD")
+            time.sleep(1.0)
+            continue
+        local = "127.0.0.1" in Link.url or "localhost" in Link.url
         try:
-            payload = poll_once()
+            payload = poll_once(timeout=2.0 if local else 8.0)
             if payload is not None:
                 Link.inbox.put(payload)
-            if Link.status.startswith("Waiting") or Link.status == "Connecting…":
+            if Link.status.startswith("Waiting") or Link.status.startswith("Connecting"):
                 Link.status = "Connected"
-            time.sleep(0.25)
+            time.sleep(0.25 if local else 0.8)  # the website is polled more gently than the local app
         except (urllib.error.URLError, OSError, ValueError):
-            hint = "is 'npm run dev' running?" if "127.0.0.1" in Link.url or "localhost" in Link.url else "check the link and your internet"
+            hint = "is 'npm run dev' running?" if local else "check the link and your internet"
             Link.status = "Waiting for VoiceCAD at %s (%s)" % (Link.url, hint)
             Link.key = ""
             time.sleep(1.0)
@@ -785,6 +875,152 @@ def collect_exports(payload):
     return tasks
 
 
+BLEND_MAX_TRIANGLES = 70000
+
+
+def blend_parts(job, payload):
+    """Main thread: merge the job's objects into ONE smooth, continuous mesh (voxel remesh + smoothing).
+
+    Each vertex keeps the colour of the part it came from. Returns the upload body: the mesh in the website's
+    import format (unit box, VoiceCAD axes), its size and centre in mm - or {"error": reason}.
+    """
+    import array
+    import base64
+    from mathutils.bvhtree import BVHTree
+
+    wanted = set(job.get("objectIds", []))
+    by_id = {o["id"]: o for o in payload.get("objects", [])}
+    col = bpy.data.collections.get(COLLECTION)
+    parts = [o for o in (col.objects if col else []) if o.get("voicecad_id") in wanted]
+    if not parts:
+        return {"error": "Blender does not have those objects yet. Try again in a moment."}
+    deps = bpy.context.evaluated_depsgraph_get()
+    deps.update()
+    src = bmesh.new()
+    face_colors = []
+    for obj in parts:
+        data = by_id.get(obj["voicecad_id"], {})
+        look = MATERIAL_PRESETS.get(data.get("material")) if "MATERIAL_PRESETS" in globals() else None
+        hex_color = (look or {}).get("color") or data.get("color") or "#8fa3bf"
+        h = hex_color.lstrip("#")
+        rgb = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+        ev = obj.evaluated_get(deps)
+        me = ev.to_mesh()
+        me.transform(ev.matrix_world)
+        before = len(src.faces)
+        src.from_mesh(me)
+        ev.to_mesh_clear()
+        src.faces.ensure_lookup_table()
+        face_colors += [rgb] * (len(src.faces) - before)
+    bmesh.ops.triangulate(src, faces=src.faces)
+    src.faces.ensure_lookup_table()
+    # Triangulating keeps face order per original face only loosely, so rebuild colours by nearest ORIGINAL part below.
+    lo = Vector((min(v.co.x for v in src.verts), min(v.co.y for v in src.verts), min(v.co.z for v in src.verts)))
+    hi = Vector((max(v.co.x for v in src.verts), max(v.co.y for v in src.verts), max(v.co.z for v in src.verts)))
+    largest = max(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z)
+    if largest <= 0:
+        src.free()
+        return {"error": "Those objects have no size."}
+    detail = min(max(float(job.get("detail", 1.0) or 1.0), 0.5), 2.0)
+    voxel = largest / (130.0 * detail)
+
+    joined = bpy.data.meshes.new("VoiceCAD blend source")
+    src.to_mesh(joined)
+    src.free()
+    tmp = bpy.data.objects.new("VoiceCAD blend", joined)
+    bpy.context.scene.collection.objects.link(tmp)
+    try:
+        remesh = tmp.modifiers.new("Remesh", "REMESH")
+        remesh.mode = "VOXEL"
+        remesh.voxel_size = voxel
+        remesh.use_smooth_shade = True
+        smooth = tmp.modifiers.new("Smooth", "SMOOTH")
+        smooth.factor = 0.6
+        smooth.iterations = 8
+        deps = bpy.context.evaluated_depsgraph_get()
+        deps.update()
+        out = tmp.evaluated_get(deps).to_mesh()
+        out.calc_loop_triangles()
+        if len(out.loop_triangles) > BLEND_MAX_TRIANGLES:
+            tmp.evaluated_get(deps).to_mesh_clear()
+            dec = tmp.modifiers.new("Decimate", "DECIMATE")
+            dec.ratio = BLEND_MAX_TRIANGLES / float(len(out.loop_triangles)) * 0.95
+            deps = bpy.context.evaluated_depsgraph_get()
+            deps.update()
+            out = tmp.evaluated_get(deps).to_mesh()
+            out.calc_loop_triangles()
+        if len(out.loop_triangles) < 4:
+            return {"error": "Blending produced no surface. The parts may be too thin; try a higher detail."}
+
+        # Colour every output vertex from the nearest original part (per-part BVH trees, world space).
+        trees = []
+        for obj in parts:
+            data = by_id.get(obj["voicecad_id"], {})
+            h = (data.get("color") or "#8fa3bf").lstrip("#")
+            rgb = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+            bm = bmesh.new()
+            ev = obj.evaluated_get(deps)
+            me = ev.to_mesh()
+            bm.from_mesh(me)
+            ev.to_mesh_clear()
+            bm.transform(obj.matrix_world)
+            trees.append((BVHTree.FromBMesh(bm), rgb))
+            bm.free()
+        verts = [v.co.copy() for v in out.vertices]
+        colors = array.array("B")
+        for co in verts:
+            best, best_d = (143, 163, 191), 1e30
+            for tree, rgb in trees:
+                hit = tree.find_nearest(co)
+                if hit[0] is not None and hit[3] < best_d:
+                    best_d, best = hit[3], rgb
+            colors.extend(best)
+        lo = Vector((min(c.x for c in verts), min(c.y for c in verts), min(c.z for c in verts)))
+        hi = Vector((max(c.x for c in verts), max(c.y for c in verts), max(c.z for c in verts)))
+        size = hi - lo
+        centre = (lo + hi) / 2
+        sx, sy, sz = max(size.x, 0.01), max(size.y, 0.01), max(size.z, 0.01)
+        positions = array.array("f")
+        for c in verts:
+            # Blender (x, y, z), Z up  ->  VoiceCAD (x, z, -y), Y up; then into the unit box.
+            positions.extend(((c.x - centre.x) / sx, (c.z - centre.z) / sz, -(c.y - centre.y) / sy))
+        indices = array.array("I")
+        for t in out.loop_triangles:
+            indices.extend(t.vertices)
+        if indices.itemsize != 4:
+            indices = array.array("L", indices) if array.array("L").itemsize == 4 else indices
+        triangles = len(out.loop_triangles)
+        tmp.evaluated_get(deps).to_mesh_clear()
+        return {
+            "mesh": {
+                "positions": base64.b64encode(positions.tobytes()).decode("ascii"),
+                "indices": base64.b64encode(indices.tobytes()).decode("ascii"),
+                "colors": base64.b64encode(colors.tobytes()).decode("ascii"),
+            },
+            "width": round(sx, 3), "height": round(sz, 3), "depth": round(sy, 3),
+            "centre": {"x": round(centre.x, 3), "y": round(centre.z, 3), "z": round(-centre.y, 3)},
+            "triangles": triangles,
+        }
+    except Exception as exc:
+        return {"error": ("Blending failed: %s" % exc)[:200]}
+    finally:
+        bpy.data.objects.remove(tmp, do_unlink=True)
+        if joined.users == 0:
+            bpy.data.meshes.remove(joined)
+
+
+def collect_blends(payload):
+    """Main thread: run each waiting blend job not handled yet. Returns upload tasks."""
+    tasks = []
+    for job in payload.get("blends", []) or []:
+        jid = str(job.get("id", ""))
+        if not jid or jid in Results.exports_handled:
+            continue
+        Results.exports_handled.add(jid)
+        tasks.append(("blend", (jid, "blend"), blend_parts(job, payload)))
+    return tasks
+
+
 def run_tasks(tasks):
     """Upload a batch (worker thread, or inline in tests). Returns a short summary of what happened."""
     meshes, exported, problems = 0, [], []
@@ -799,6 +1035,14 @@ def run_tasks(tasks):
                         meshes += 1
                     elif not reply.get("stale"):
                         problems.append("mesh for %s refused (%s)" % (ident[0], reply.get("message", "no reason")))
+            elif kind == "blend":
+                reply = post_json("/api/blender/blend/%s" % urllib.parse.quote(ident[0], safe=""), body)
+                if "error" in body:
+                    problems.append(body["error"])
+                elif reply.get("ok"):
+                    exported.append("blended mesh (%d triangles)" % body.get("triangles", 0))
+                else:
+                    problems.append("blend refused (%s)" % reply.get("message", "no reason"))
             else:
                 jid, fmt = ident
                 reply = post_json("/api/blender/export/%s" % urllib.parse.quote(jid, safe=""), body)
@@ -843,7 +1087,7 @@ def process_results(payload, inline=False):
 
     With inline=True (headless tests) the uploads run right here and the summary is returned.
     """
-    tasks = collect_mesh_uploads(payload) + collect_exports(payload)
+    tasks = collect_mesh_uploads(payload) + collect_exports(payload) + collect_blends(payload)
     if not tasks:
         return ""
     with Results.lock:
@@ -865,6 +1109,11 @@ def _apply_timer():
         payload = Link.inbox.get_nowait()  # only the newest scene matters
     if payload is not None:
         try:
+            if Link.units_url != Link.url:  # first scene from this project: millimetres, and show its link
+                setup_units(bpy.context.scene)
+                Link.units_url = Link.url
+                if bpy.context.scene.voicecad_url != Link.url:
+                    bpy.context.scene.voicecad_url = Link.url
             apply_scene(payload)
             Link.applied_revision = payload["revision"]
             Link.status = "Connected — in sync (revision %d)" % payload["revision"]
@@ -882,8 +1131,12 @@ def _apply_timer():
     return 0.15
 
 
-def start(url):
+def start(url, follow=None):
+    """Start mirroring. url=None waits for the paired browser to open a project (auto mode)."""
     stop()
+    Link.following = bool(LINK_CODE and site_root()) if follow is None else follow
+    Link.last_follow = 0.0
+    Link.units_url = None
     Link.url = url
     Link.key = ""
     Link.applied_revision = None
@@ -916,6 +1169,11 @@ class VOICECAD_OT_connect(bpy.types.Operator):
     bl_description = "Mirror the VoiceCAD scene into this Blender scene (units are set to millimetres)"
 
     def execute(self, context):
+        if LINK_CODE and site_root():
+            # Paired with a browser: connect to whatever project it has open (falls back to the typed link).
+            typed = effective_url(context.scene.voicecad_url)
+            start(typed if typed and typed != LOCAL_URL else None, follow=True)
+            return {"FINISHED"}
         setup_units(context.scene)
         url = effective_url(context.scene.voicecad_url)
         if url != context.scene.voicecad_url:
@@ -949,6 +1207,8 @@ class VOICECAD_PT_panel(bpy.types.Panel):
         else:
             layout.operator("voicecad.connect", icon="LINKED")
         layout.label(text=Link.status)
+        if LINK_CODE and site_root():
+            layout.label(text="Follows the project open in your browser", icon="LINKED")
         layout.label(text="Cyan wireframe = proposed, not applied")
         layout.separator()
         layout.label(text=TOOLS_LINE, icon="MODIFIER")
@@ -965,6 +1225,15 @@ def register():
     bpy.types.Scene.voicecad_url = bpy.props.StringProperty(
         name="VoiceCAD backend", default=DEFAULT_URL,
         description="VoiceCAD scene link (https://…/s/<id>) or the local app (http://127.0.0.1:8787)")
+    if LINK_CODE and site_root():
+        # Paired with a browser: connect by itself shortly after Blender starts, and wait for a project to be opened.
+        bpy.app.timers.register(_auto_start, first_interval=2.0, persistent=True)
+
+
+def _auto_start():
+    if not Link.running:
+        start(None, follow=True)
+    return None  # run once
 
 
 def unregister():

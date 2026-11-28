@@ -13,7 +13,10 @@ const server = new McpServer(
     instructions:
       'VoiceCAD is a precise CAD modeller. Geometry changes are PROPOSED first and shown to the user as a preview; '
       + 'they only take effect after the user explicitly says "confirm". Never call confirm_operation on your own initiative. '
-      + 'Never invent or guess a dimension the user did not say — call the tool with only what was said and relay any error.',
+      + 'Never invent or guess a dimension the user did not say — call the tool with only what was said and relay any error. '
+      + 'The user may have uploaded a REFERENCE PICTURE to the project (voicecad_status tells you). When they say "design this/that", '
+      + '"make it", "build what is in the picture", call design_object with their words: its AI designer sees the picture. '
+      + 'Use get_reference_picture if you need to see the picture yourself.',
   },
 );
 
@@ -85,6 +88,31 @@ const len = (what: string) => z.number().optional().describe(what);
 
 // ---------- tools ----------
 
+/** One line telling the voice assistant whether a reference picture is attached, and what to do with it. */
+const referenceLine = (state: SceneState) => (state.reference
+  ? `Reference picture attached: "${state.reference.name}" (${state.reference.width}×${state.reference.height}). The AI designer sees it: for "design this/that" call design_object. Call get_reference_picture to look at it yourself.`
+  : 'No reference picture attached (the user can add one with "Upload image (reference)" under the command box).');
+
+server.registerTool('get_reference_picture', {
+  description: 'Look at the reference picture the user uploaded to this project. Returns the image itself so you can see what it shows '
+    + '(subject, parts, colours) and talk about it or describe it to the user. To BUILD what it shows, call design_object - the AI designer also sees the picture.',
+  inputSchema: z.strictObject({}),
+}, async () => {
+  try {
+    const res = await fetch(`${BASE}/api/reference`, {
+      headers: { 'x-voicecad-mcp-tool': 'get_reference_picture', 'x-voicecad-mcp-client': clientName() },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (res.status === 404) return text('No reference picture is attached to this project. The user can add one with "Upload image (reference)" under the command box.', true);
+    if (!res.ok) return text(`The reference picture could not be loaded (HTTP ${res.status}).`, true);
+    const mimeType = res.headers.get('content-type')?.split(';')[0] ?? 'image/jpeg';
+    const data = Buffer.from(await res.arrayBuffer()).toString('base64');
+    return { content: [{ type: 'image' as const, data, mimeType }, { type: 'text' as const, text: 'This is the reference picture attached to the project.' }] };
+  } catch {
+    return text(`The VoiceCAD app could not be reached at ${BASE}.`, true);
+  }
+});
+
 server.registerTool('voicecad_status', {
   description: 'Health check: confirms the VoiceCAD app is running and reports scene revision, object count, mode and any pending operation.',
   inputSchema: z.strictObject({}),
@@ -95,6 +123,7 @@ server.registerTool('voicecad_status', {
       `VoiceCAD is running at ${BASE}.`,
       `Scene revision ${state.revision}, ${state.objects.length} object(s), ${state.precisionMode ? 'Precision Mode' : 'Rapid Mode'}.`,
       state.pending ? `Pending operation ${state.pending.id}: ${state.pending.interpreted} (awaiting confirmation).` : 'No pending operation.',
+      referenceLine(state),
     ].join('\n'));
   } catch (e) {
     return text((e as Error).message, true);
@@ -239,6 +268,25 @@ server.registerTool('round_edges_and_smooth', {
   }),
 }, ({ spoken_request, ...rest }) => run('round_edges_and_smooth', { type: 'finish', ...rest }, spoken_request));
 
+server.registerTool('blend_into_smooth_mesh', {
+  description: 'Organic modelling: have Blender merge a multi-part design (or one object) into ONE smooth, continuous mesh with no seams '
+    + 'between parts (voxel remesh + smoothing). Each area keeps the colour of the part it came from. Use for "blend these into one mesh", '
+    + '"make it smooth / less blocky", "merge the torso and arms into one continuous surface". Needs Blender connected. '
+    + 'The result arrives as a preview a few seconds later and replaces the parts only after the user confirms. Exact dimensions of the parts are not preserved.',
+  inputSchema: z.strictObject({
+    target: z.string().min(1).optional().describe('Design (group) name or object name. Omit to use the current selection.'),
+    detail: z.number().min(0.5).max(2).optional().describe('1 = normal. Higher keeps finer features; lower is smoother and rounder.'),
+    spoken_request: spoken,
+  }),
+}, async ({ target: t, detail }) => {
+  try {
+    const r = (await call('blend_into_smooth_mesh', 'POST', '/api/blend/request', { target: t, detail })) as { ok: boolean; message?: string };
+    return text(r.ok ? `${r.message} Tell the user to look at the preview, then say "confirm".` : `Not blended: ${r.message ?? 'unknown error'}`, !r.ok);
+  } catch (e) {
+    return text((e as Error).message, true);
+  }
+});
+
 server.registerTool('export_file', {
   description: 'Have Blender export the whole design as a GLB, FBX or OBJ file. It appears under Export on the website to download. Needs Blender connected.',
   inputSchema: z.strictObject({ format: z.enum(['glb', 'fbx', 'obj']) }),
@@ -287,7 +335,7 @@ server.registerTool('describe_scene', {
   try {
     const { state, description } = (await call('describe_scene', 'GET', '/api/scene')) as { state: SceneState; description: string };
     const pending = state.pending ? `\nPending (not applied): ${state.pending.interpreted} [${state.pending.id}]` : '';
-    return text(`${description}${pending}`);
+    return text(`${description}${pending}\n${referenceLine(state)}`);
   } catch (e) {
     return text((e as Error).message, true);
   }
@@ -306,6 +354,8 @@ server.registerTool('design_object', {
   description:
     'Hand a plain-language request for a real-world object to VoiceCAD\'s built-in AI designer (Claude), which drafts it as parts sized and placed in context of the current scene '
     + '("make me a chair about 90 cm tall", "a bookshelf 2 m high with four shelves", "put a lamp on the desk"). Pass the user\'s request in full, including every size they said. '
+    + 'REFERENCE PICTURE: if the user uploaded a reference picture to the project (voicecad_status says so), the AI designer SEES it. '
+    + 'For "design this / that / it", "make what is in the picture", "build it like the reference" call this tool and pass their words as they said them - do not describe the picture yourself or ask what "that" means. '
     + 'This is the preferred tool for anything that is not a single primitive. It can take up to a minute. If it answers that the AI designer is off, use create_table or create_assembly instead. Needs confirmation.',
   inputSchema: z.strictObject({ request: z.string().min(3).max(1000).describe('The user\'s request in their own words, complete with all stated sizes and units.') }),
 }, async ({ request }) => {

@@ -152,6 +152,8 @@ function Solid({ o, selected, deleting, inert, blenderKey }: { o: CadObject; sel
   const fromBlender = useBlenderMesh(o, blenderKey);
   const geometry = fromBlender ?? own;
   const look = o.material ? MATERIAL_LOOK[o.material] : null;
+  // A blended model carries its own per-vertex colours (each area keeps the colour of the part it came from).
+  const painted = !look && Boolean(geometry.getAttribute('color'));
   return (
     <Placed o={o}>
       <mesh
@@ -166,7 +168,9 @@ function Solid({ o, selected, deleting, inert, blenderKey }: { o: CadObject; sel
         }}
       >
         <meshStandardMaterial
-          color={deleting ? RED : look?.color ?? o.color}
+          key={painted ? 'painted' : 'plain'}
+          vertexColors={painted && !deleting}
+          color={deleting ? RED : painted ? '#ffffff' : look?.color ?? o.color}
           emissive={deleting ? RED : '#000000'}
           emissiveIntensity={deleting ? 0.45 : 0}
           roughness={look?.roughness ?? 0.48}

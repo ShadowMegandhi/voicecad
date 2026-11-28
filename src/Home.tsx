@@ -6,6 +6,8 @@ import {
   DEFAULT_PROJECT_NAME, loadProjects, newProjectId, parseProjectRef, removeProject, renameProject, upsertProject,
   type SavedProject,
 } from './projects';
+import { addonLink, voiceOsLink } from './toolsLink';
+import { ToolsStatus } from './ToolsStatus';
 import { HomeModel } from './HomeModel';
 import './home.css';
 
@@ -331,6 +333,7 @@ function OpenFile({ onCreated }: { onCreated: (p: SavedProject[]) => void }) {
 }
 
 function ConnectInfo() {
+  const [copied, setCopied] = useState(false);
   return (
     <section className="home-section">
       <h2>Connect your tools</h2>
@@ -350,7 +353,20 @@ function ConnectInfo() {
           </div>
         </div>
       </div>
-      <p className="home-note">Each project has its own <strong>Connect</strong> button inside it — open a project and use it to link VoiceOS or Blender to that project.</p>
+      <div className="home-setup">
+        <div>
+          <strong>Set up once — works for every project</strong>
+          <ToolsStatus />
+          <p>VoiceOS: open <b>App Store</b>, paste this link into <b>Build anything</b> and click Generate.</p>
+          <div className="home-open-link">
+            <input readOnly value={voiceOsLink()} aria-label="Your VoiceOS link" onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" className="btn" onClick={() => { void navigator.clipboard?.writeText(voiceOsLink()).then(() => setCopied(true)).catch(() => undefined); }}>{copied ? 'Copied' : 'Copy'}</button>
+          </div>
+          <p>Blender: download the add-on, then in Blender choose <b>Edit → Preferences → Add-ons → Install from Disk</b> and tick it. It connects by itself.</p>
+          <a className="btn" href={addonLink()} download="voicecad_bridge.py">Download Blender add-on</a>
+        </div>
+      </div>
+      <p className="home-note">Both follow whichever project you have open in this browser. Inside a project, <strong>Connect</strong> shows the same links and whether each tool is linked.</p>
     </section>
   );
 }

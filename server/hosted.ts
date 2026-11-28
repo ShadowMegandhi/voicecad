@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import blenderAddon from '../blender/voicecad_bridge.py'; // bundled as text (scripts/build-vercel.mjs)
 import { createVoicecadMcp } from '../mcp/tools';
-import { createApp } from './app';
+import { bakeAddon, createApp } from './app';
 import { SceneStore, type StoreEvent } from './store';
 
 const URL_CLIENT = 'voiceos (url)';
@@ -77,6 +77,20 @@ const REDIS_TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_R
 const kv: Kv = REDIS_URL && REDIS_TOKEN ? redisKv(REDIS_URL, REDIS_TOKEN) : memoryKv();
 if (!kv.persistent) console.warn('[voicecad] No Redis configured: scenes live in instance memory and can reset.');
 
+const LINK_RE = /^[a-z0-9]{12,32}$/;
+const LINK_TTL_S = 60 * 60 * 24 * 90;
+const linkKey = (code: string) => `voicecad:link:${code}`;
+// When VoiceOS / Blender last made contact through a tools code - so the website can show a real check mark.
+interface ToolsSeen { voiceosAt?: number; blenderAt?: number; blenderVersion?: string }
+const toolsKey = (code: string) => `voicecad:tools:${code}`;
+const toolsSeen = async (code: string): Promise<ToolsSeen> => JSON.parse((await kv.get(toolsKey(code))) ?? '{}') as ToolsSeen;
+async function seenTool(code: string, tool: 'voiceos' | 'blender', version?: string) {
+  const seen = await toolsSeen(code);
+  const last = tool === 'voiceos' ? seen.voiceosAt : seen.blenderAt;
+  if (last && Date.now() - last < 5000 && (tool === 'voiceos' || seen.blenderVersion === version)) return; // spare the database
+  const next: ToolsSeen = tool === 'voiceos' ? { ...seen, voiceosAt: Date.now() } : { ...seen, blenderAt: Date.now(), blenderVersion: version };
+  await kv.set(toolsKey(code), JSON.stringify(next), LINK_TTL_S);
+}
 const sceneKey = (sid: string) => `voicecad:scene:${sid}`;
 const noticeKey = (sid: string) => `voicecad:notices:${sid}`;
 const NOTICE_TTL_S = 60;
@@ -207,15 +221,54 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       res.writeHead(302, { Location: `/s/${newSessionId()}`, 'Cache-Control': 'no-store' });
       return res.end();
     }
-    const sid = url.searchParams.get('__sid') ?? '';
+    let sid = url.searchParams.get('__sid') ?? '';
     const path = url.searchParams.get('__path') ?? '';
+    const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '').split(',')[0].trim();
+    const proto = String(req.headers['x-forwarded-proto'] ?? (host.startsWith('127.0.0.1') || host.startsWith('localhost') ? 'http' : 'https')).split(',')[0].trim();
+    const origin = `${proto}://${host}`;
+
+    // ---- "My tools" link: one private code per browser. VoiceOS (/mcp/<code>) and the Blender add-on use it to
+    // reach whichever project that browser has open, so they are set up once and work for every project. ----
+    const link = url.searchParams.get('__link');
+    if (link !== null) {
+      if (!LINK_RE.test(link)) return json(res, 400, { ok: false, message: 'Bad link code.' });
+      const rec = JSON.parse((await kv.get(linkKey(link))) ?? 'null') as { sid: string; at: number } | null;
+      if (path === '') {
+        if (req.method === 'POST') {
+          const body = (await readBody(req)) as { sid?: unknown } | undefined;
+          const open = String(body?.sid ?? '');
+          if (!SESSION_RE.test(open)) return json(res, 400, { ok: false, message: 'Bad project id.' });
+          await kv.set(linkKey(link), JSON.stringify({ sid: open, at: Date.now() }), LINK_TTL_S);
+          return json(res, 200, { ok: true });
+        }
+        // The Blender add-on identifies itself when it asks; that is how the website knows Blender really is running.
+        const blenderVersion = req.headers['x-blender-version'];
+        if (typeof blenderVersion === 'string') await seenTool(link, 'blender', blenderVersion.slice(0, 20));
+        const seen = await toolsSeen(link);
+        const ageOf = (at?: number) => (typeof at === 'number' ? Math.round((Date.now() - at) / 1000) : null);
+        return json(res, 200, {
+          ...(rec ? { sid: rec.sid, age: Math.round((Date.now() - rec.at) / 1000) } : { sid: null }),
+          // Seconds since each tool last made contact (null = never). Shown as check marks on the website.
+          tools: { voiceosAge: ageOf(seen.voiceosAt), blenderAge: ageOf(seen.blenderAt), blenderVersion: seen.blenderVersion ?? null },
+        });
+      }
+      if (path === 'addon') {
+        res.writeHead(200, { 'Content-Type': 'text/x-python; charset=utf-8', 'Content-Disposition': 'attachment; filename="voicecad_bridge.py"', 'Cache-Control': 'no-store' });
+        return res.end(bakeAddon(blenderAddon, `${origin}/s/${rec?.sid ?? 'setup0000000'}`, link));
+      }
+      if (path !== 'mcp') return json(res, 404, { ok: false, message: 'Not found.' });
+      // VoiceOS talks to the project this browser opened last. Before any project has been opened (the link was
+      // copied on the home page) it gets a private empty scene, so adding the link in VoiceOS still succeeds.
+      sid = rec?.sid ?? `p${link}`.slice(0, 12);
+      await seenTool(link, 'voiceos');
+    }
+
     if (!SESSION_RE.test(sid)) return json(res, 400, { ok: false, message: 'Open a scene link like /s/abc123.' });
     url.searchParams.delete('__sid');
     url.searchParams.delete('__path');
+    url.searchParams.delete('__link');
     const query = url.searchParams.toString();
-    const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '').split(',')[0].trim();
-    const proto = String(req.headers['x-forwarded-proto'] ?? (host.startsWith('127.0.0.1') || host.startsWith('localhost') ? 'http' : 'https')).split(',')[0].trim();
-    const base = `${proto}://${host}/s/${sid}`;
+    const base = `${origin}/s/${sid}`;
     req.headers['x-voicecad-base'] = base; // used by /api/connect and the Blender add-on download
 
     if (path === 'mcp') return await handleMcp(sid, base, req, res);
