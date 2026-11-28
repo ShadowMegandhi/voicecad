@@ -15,8 +15,26 @@ const PART_SHAPE_LIST = PART_SHAPES.map((k) => `${k} — ${SHAPE_DEFS[k].descrip
 
 // An OpenRouter key (sk-or-...) is also accepted: OpenRouter serves an Anthropic-compatible
 // Messages API at https://openrouter.ai/api, used here through the same Anthropic SDK.
-const OPENROUTER_KEY = process.env.OPENROUTER_API_KEY
-  || (process.env.ANTHROPIC_API_KEY?.startsWith('sk-or-') ? process.env.ANTHROPIC_API_KEY : undefined);
+/**
+ * A key as pasted into .env or a hosting dashboard often arrives with stray spaces or wrapped in quotes.
+ * OpenRouter answers those with a misleading 401 "Missing Authentication header", so tidy the value first.
+ */
+export const cleanKey = (v: string | undefined): string | undefined =>
+  v?.trim().replace(/^(['"`])(.*)\1$/s, '$2').trim() || undefined;
+const ANTHROPIC_KEY = cleanKey(process.env.ANTHROPIC_API_KEY);
+const OPENROUTER_KEY = cleanKey(process.env.OPENROUTER_API_KEY) || (ANTHROPIC_KEY?.startsWith('sk-or-') ? ANTHROPIC_KEY : undefined);
+
+/** Turn a provider authentication failure into something the person who set the key can act on. */
+export function explainAiError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : 'request failed';
+  if (!/\b401\b|authentication_error/i.test(raw)) return raw;
+  const variable = OPENROUTER_KEY ? 'OPENROUTER_API_KEY' : 'ANTHROPIC_API_KEY';
+  const shape = OPENROUTER_KEY && !OPENROUTER_KEY.startsWith('sk-or-')
+    ? ' The value set does not start with "sk-or-", so it is not an OpenRouter key.'
+    : '';
+  return `${AI_PROVIDER} rejected the API key (401).${shape} Check ${variable} in .env or your hosting settings — `
+    + 'the exact key, no quotes or spaces — then restart or redeploy.';
+}
 export const AI_PROVIDER = OPENROUTER_KEY ? 'OpenRouter' : 'Anthropic';
 export const AI_MODEL = process.env.VOICECAD_AI_MODEL ?? (OPENROUTER_KEY ? 'anthropic/claude-opus-5.5' : 'claude-opus-5-5');
 const EFFORT = (process.env.VOICECAD_AI_EFFORT ?? 'medium') as 'low' | 'medium' | 'high';
@@ -89,7 +107,8 @@ export function claudeComplete(): Complete {
       messages: [{ role: 'user', content: user }],
     }));
   }
-  const client = new Anthropic(); // credentials come from ANTHROPIC_API_KEY / the environment
+  // The tidied key if one is set; otherwise the SDK's own environment lookup (e.g. ANTHROPIC_AUTH_TOKEN).
+  const client = ANTHROPIC_KEY ? new Anthropic({ apiKey: ANTHROPIC_KEY }) : new Anthropic();
   return async (user) => finish(await client.beta.messages.parse({
     model: AI_MODEL,
     max_tokens: 16000,
@@ -102,7 +121,7 @@ export function claudeComplete(): Complete {
 }
 
 export function aiConfigured(): boolean {
-  return Boolean(OPENROUTER_KEY || process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
+  return Boolean(OPENROUTER_KEY || ANTHROPIC_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
 export function toCommand(d: Design): Command {

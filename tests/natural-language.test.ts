@@ -103,3 +103,26 @@ describe('plain-language requests, AI designer on (stand-in model)', () => {
     close();
   });
 });
+
+describe('AI key handling', () => {
+  it('tidies a pasted key and explains an authentication failure', async () => {
+    const { cleanKey, explainAiError } = await import('../server/designer');
+    expect(cleanKey('  "sk-or-v1-abc"  ')).toBe('sk-or-v1-abc');
+    expect(cleanKey("'sk-ant-abc'\n")).toBe('sk-ant-abc');
+    expect(cleanKey('   ')).toBeUndefined();
+    expect(cleanKey(undefined)).toBeUndefined();
+    const msg = explainAiError(new Error('401 {"type":"error","error":{"type":"authentication_error","message":"Missing Authentication header"}}'));
+    expect(msg).toMatch(/rejected the API key \(401\)/);
+    expect(msg).toMatch(/no quotes or spaces/);
+    expect(explainAiError(new Error('Claude did not return a complete design.'))).toBe('Claude did not return a complete design.');
+  });
+
+  it('a failing model call is reported and builds nothing', async () => {
+    const { store, say, close } = await serve(async () => { throw new Error('401 {"type":"error","error":{"type":"authentication_error"}}'); });
+    const r = await say('build a toy rocket');
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/AI designer: .*rejected the API key/);
+    expect(store.getState().objects).toHaveLength(0);
+    close();
+  });
+});
