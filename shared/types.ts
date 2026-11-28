@@ -156,6 +156,11 @@ export type Command =
   | { type: 'delete'; target?: string }
   /** Resize an object or a whole design uniformly: by `factor`, or to ONE stated overall size. */
   | { type: 'scale'; target?: string; factor?: number; width?: number; height?: number; depth?: number; unit?: string; assumed?: string }
+  /**
+   * A drawn line or path on the ground plane: points in order, one line width and height for all segments.
+   * It is built as ordinary parts (a box per segment, a round joint at each corner) grouped as one design.
+   */
+  | { type: 'path'; name?: string; points: { x: number; z: number }[]; width?: number; height?: number; closed?: boolean; unit?: string }
   | { type: 'reset' }
   | { type: 'color'; target?: string; color: string }
   | { type: 'rename'; target?: string; name: string }

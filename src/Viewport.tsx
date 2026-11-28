@@ -2,7 +2,7 @@
 // state, plus the PrecisionGuard ghost preview for the pending operation.
 import { Edges, GizmoHelper, GizmoViewport, Grid, Line, OrbitControls, Outlines } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
 import { aabbHalf, extents } from '../shared/geometry';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
@@ -85,7 +85,7 @@ function Placed({ o, children }: { o: CadObject; children: React.ReactNode }) {
   );
 }
 
-function Solid({ o, selected, deleting }: { o: CadObject; selected: boolean; deleting: boolean }) {
+function Solid({ o, selected, deleting, inert }: { o: CadObject; selected: boolean; deleting: boolean; inert?: boolean }) {
   const geometry = useGeometry(o);
   return (
     <Placed o={o}>
@@ -93,7 +93,8 @@ function Solid({ o, selected, deleting }: { o: CadObject; selected: boolean; del
         geometry={geometry}
         castShadow
         receiveShadow
-        onClick={(e) => {
+        // While drawing, clicks pass through to the ground so a point can be placed anywhere.
+        onClick={inert ? undefined : (e) => {
           e.stopPropagation();
           void api.select(o.id);
         }}
@@ -234,7 +235,48 @@ function CameraRig({ request, objects }: { request: ViewRequest; objects: CadObj
   return null;
 }
 
-export function Viewport({ state, showDims, view }: { state: SceneState; showDims: boolean; view: ViewRequest }) {
+/** Draft of a drawn path: silver dashed centre line with a length label per segment. Not geometry yet. */
+function DrawLayer({ points, closed, onPoint }: { points: [number, number][]; closed: boolean; onPoint: (x: number, z: number) => void }) {
+  const [hover, setHover] = useState<[number, number] | null>(null);
+  const snap = (v: number) => Math.round(v / 10) * 10;
+  const placed: P3[] = points.map(([x, z]) => [x, 0.5, z]);
+  const line: P3[] = closed && placed.length > 2 ? [...placed, placed[0]]
+    : hover && placed.length ? [...placed, [hover[0], 0.5, hover[1]]] : placed;
+  return (
+    <>
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        onPointerMove={(e) => setHover([snap(e.point.x), snap(e.point.z)])}
+        onPointerOut={() => setHover(null)}
+        onClick={(e) => {
+          if (e.delta > 4) return; // a drag orbits the camera; only a still click places a point
+          e.stopPropagation();
+          onPoint(snap(e.point.x), snap(e.point.z));
+        }}
+      >
+        <planeGeometry args={[40000, 40000]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+      {line.length >= 2 && <Line points={line} color={SILVER} lineWidth={2} dashed dashSize={8} gapSize={5} depthTest={false} renderOrder={6} />}
+      {placed.map((p, i) => (
+        <mesh key={i} position={p} renderOrder={7}>
+          <sphereGeometry args={[3, 16, 12]} />
+          <meshBasicMaterial color={SILVER} depthTest={false} />
+        </mesh>
+      ))}
+      {line.slice(0, -1).map((a, i) => {
+        const b = line[i + 1];
+        const length = Math.hypot(b[0] - a[0], b[2] - a[2]);
+        return length > 0 && <Label key={i} pending={false} text={`${fmt(Math.round(length * 1000) / 1000)} mm`} position={[(a[0] + b[0]) / 2, 0.5, (a[2] + b[2]) / 2]} />;
+      })}
+    </>
+  );
+}
+
+export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
+  state: SceneState; showDims: boolean; view: ViewRequest;
+  draw?: { points: [number, number][]; closed: boolean } | null; onDrawPoint?: (x: number, z: number) => void;
+}) {
   const { objects, pending, selectedId } = state;
   const selected = objects.find((o) => o.id === selectedId);
   const ghosts = ghostsOf(pending);
@@ -280,6 +322,7 @@ export function Viewport({ state, showDims, view }: { state: SceneState; showDim
 
       {objects.map((o) => (
         <Solid
+          inert={!!draw}
           key={o.id}
           o={o}
           selected={o.id === selectedId}
@@ -291,6 +334,8 @@ export function Viewport({ state, showDims, view }: { state: SceneState; showDim
 
       {showDims && selected && <Dimensions o={selected} pending={false} />}
       {showDims && ghost && ghostDims && <Dimensions o={ghost} pending />}
+
+      {draw && onDrawPoint && <DrawLayer points={draw.points} closed={draw.closed} onPoint={onDrawPoint} />}
 
       <OrbitControls makeDefault target={[0, 10, 0]} enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI * 0.98} />
       <CameraRig request={view} objects={[...objects, ...ghosts]} />

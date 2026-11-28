@@ -141,6 +141,25 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     return cmd({ type: 'remove_holes', target: clean(m[1]) || undefined });
   }
 
+  // draw a line 500 mm long, 20 mm wide and 10 mm tall [at 30 degrees] [from x 0 z 0]
+  if ((m = /^(?:draw|sketch)\s+(?:me\s+)?(?:a |an )?(?:straight )?(?:line|wall|bar|beam)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|from|at|-?\d|length|width|height)|$)(.*)$/.exec(s))
+    || (m = /^(?:create|make|add)\s+(?:me\s+)?(?:a |an )?(?:straight )?(?:line|wall)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|from|at|-?\d|length|width|height)|$)(.*)$/.exec(s))) {
+    let rest = m[2] ?? '';
+    let angle = 0;
+    rest = rest.replace(new RegExp(`\\b(?:at|angled at|at an angle of)\\s+${NUM}\\s*(?:degrees?|deg|°)`), (_w, a: string) => { angle = Number(a); return ' '; });
+    const start = { x: 0, z: 0 };
+    rest = rest.replace(new RegExp(`\\bfrom\\s+x\\s*${NUM}\\s+z\\s*${NUM}`), (_w, x: string, z: string) => { start.x = Number(x); start.z = Number(z); return ' '; });
+    const { dims } = extractDims(rest);
+    const missing = [dims.depth === undefined && 'length', dims.width === undefined && 'width', dims.height === undefined && 'height'].filter(Boolean);
+    if (missing.length) return err(`Please specify the ${missing.join(', ').replace(/, ([^,]*)$/, ' and $1')} of the line, for example "draw a line 500 mm long, 20 mm wide and 10 mm tall".`);
+    const rad = (angle * Math.PI) / 180;
+    return cmd({
+      type: 'path', name: m[1] ? clean(m[1]) : undefined, unit: dims.unit, width: dims.width, height: dims.height,
+      // Typed start coordinates share the unit of the stated sizes; 0° runs along +X, 90° runs away (−Z).
+      points: [start, { x: start.x + dims.depth! * Math.cos(rad), z: start.z - dims.depth! * Math.sin(rad) }],
+    });
+  }
+
   // create a box named base plate 80 millimetres wide 50 millimetres deep and 10 millimetres tall
   if ((m = /^(?:please )?(?:create|add|make|build|new|i want|i need|give me)\s+(?:me )?(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|thats|which|about|around|roughly|approximately|-?\d|(?:width|height|depth|length|thickness|diameter|radius)\s+(?:of\s+)?-?\d)|$)(.*)$/.exec(s))
     && !/^(it|the)$/.test(m[1])) {

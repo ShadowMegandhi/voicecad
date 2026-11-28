@@ -332,6 +332,21 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .describe-examples .example { padding: 4px 8px; }
 .note { align-items: flex-start; }
 .note svg { margin-top: 3px; }
+.draw-panel {
+  position: absolute; left: 12px; top: 12px; z-index: 6; width: 292px; max-height: calc(100% - 92px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  background: rgba(28, 32, 38, 0.96); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.draw-panel header { display: flex; align-items: center; gap: 7px; }
+.draw-panel header .icon-btn { margin-left: auto; }
+.draw-panel .muted { font-size: var(--fs-sm); }
+.segs { display: flex; flex-direction: column; gap: 5px; }
+.segs .empty { padding: 6px 0; }
+.seg-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1fr) 24px; gap: 5px; align-items: center; }
+.seg-row .icon-btn { margin: 0; }
+.draw-panel input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+.draw-panel input[type='number']::-webkit-inner-spin-button { display: none; }
+.check { display: flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--muted); }
 .dialog.library { width: min(860px, calc(100vw - 32px)); max-height: min(720px, calc(100vh - 32px)); padding: 0; gap: 0; overflow: hidden; }
 .library-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .library-head h2 { margin: 0; text-transform: none; }
