@@ -61,3 +61,9 @@
 .home-open-file { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .home-open-file .btn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .home-hint { flex: 1; min-width: 220px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
+
+/* Set up once (VoiceOS link + Blender add-on) */
+.home-setup { margin-top: 12px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; }
+.home-setup p { margin: 8px 0 6px; color: var(--muted); font-size: var(--fs-sm); line-height: 1.5; }
+.home-setup a.btn { display: inline-flex; text-decoration: none; }
+.home-setup input { font-family: var(--mono); font-size: 12px; }

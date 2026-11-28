@@ -28,7 +28,8 @@ interface Snapshot {
 }
 
 const MCP_ALIVE_MS = 8000;
-const BLENDER_ALIVE_MS = 4000;
+// Generous on purpose: a slow request (AI design, big upload, a cold start on the hosted site) must not show "link lost".
+const BLENDER_ALIVE_MS = 20000;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const COUNT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const list = (items: string[]) =>

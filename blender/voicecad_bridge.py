@@ -542,6 +542,32 @@ def setup_units(scene):
 # (server/app.ts replaces that exact quoted string). LOCAL_URL is built in two parts so the swap leaves it alone.
 DEFAULT_URL = "http://127.0.0.1:8787"
 LOCAL_URL = "http://127.0.0.1" + ":8787"
+# Filled in when the add-on is downloaded from the website: a private code shared with the browser it was
+# downloaded in. With it, Blender connects by itself and FOLLOWS whichever project that browser has open -
+# install once, nothing to paste or re-download for a new project.
+LINK_CODE = ""
+FOLLOW_EVERY_S = 3.0
+FOLLOW_FRESH_S = 150.0  # the browser counts as "has a project open" this long after its last ping
+
+
+def site_root():
+    """https://host of the website this add-on came from, or None for the local app."""
+    import re
+    m = re.match(r"^(https?://[^/]+)/s/[a-z0-9]+/?$", DEFAULT_URL)
+    return m.group(1) if m else None
+
+
+def follow_once(timeout=6.0):
+    """Ask the website which project the paired browser has open. Returns its backend URL, or None."""
+    root = site_root()
+    if not (LINK_CODE and root):
+        return None
+    with urllib.request.urlopen("%s/api/link/%s" % (root, LINK_CODE), timeout=timeout) as res:
+        info = json.loads(res.read().decode("utf-8"))
+    sid = info.get("sid")
+    if not sid or float(info.get("age", 1e9)) > FOLLOW_FRESH_S:
+        return None
+    return "%s/s/%s" % (root, sid)
 
 
 def effective_url(scene_value):
@@ -553,7 +579,10 @@ def effective_url(scene_value):
 
 
 class Link:
-    url = DEFAULT_URL
+    url = DEFAULT_URL  # None while waiting (auto mode) for the browser to open a project
+    following = False  # True when started automatically / with a link code: follow the browser's open project
+    last_follow = 0.0
+    units_url = None  # the project whose scene units have been set up
     running = False
     thread = None
     inbox = queue.Queue()
@@ -580,17 +609,50 @@ def poll_once(timeout=2.0):
     return payload
 
 
+def _switch_project(url):
+    """Poll thread: start mirroring another project (the one the browser just opened)."""
+    Link.url = url
+    Link.key = ""
+    Link.applied_revision = None
+    with Results.lock:
+        Results.uploaded.clear()
+        Results.queued.clear()
+        Results.exports_handled.clear()
+    while not Link.inbox.empty():
+        Link.inbox.get_nowait()
+    Link.status = "Connecting to the project open in your browser…"
+
+
+def _follow_step():
+    """Poll thread: every few seconds, check which project the paired browser has open and switch to it."""
+    if not Link.following or time.time() - Link.last_follow < FOLLOW_EVERY_S:
+        return
+    Link.last_follow = time.time()
+    try:
+        target = follow_once()
+    except (urllib.error.URLError, OSError, ValueError):
+        return
+    if target and target != Link.url:
+        _switch_project(target)
+
+
 def _poll_loop():
     while Link.running:
+        _follow_step()
+        if Link.url is None:
+            Link.status = "Ready - open a project at %s and it appears here" % (site_root() or "VoiceCAD")
+            time.sleep(1.0)
+            continue
+        local = "127.0.0.1" in Link.url or "localhost" in Link.url
         try:
-            payload = poll_once()
+            payload = poll_once(timeout=2.0 if local else 8.0)
             if payload is not None:
                 Link.inbox.put(payload)
-            if Link.status.startswith("Waiting") or Link.status == "Connecting…":
+            if Link.status.startswith("Waiting") or Link.status.startswith("Connecting"):
                 Link.status = "Connected"
-            time.sleep(0.25)
+            time.sleep(0.25 if local else 0.8)  # the website is polled more gently than the local app
         except (urllib.error.URLError, OSError, ValueError):
-            hint = "is 'npm run dev' running?" if "127.0.0.1" in Link.url or "localhost" in Link.url else "check the link and your internet"
+            hint = "is 'npm run dev' running?" if local else "check the link and your internet"
             Link.status = "Waiting for VoiceCAD at %s (%s)" % (Link.url, hint)
             Link.key = ""
             time.sleep(1.0)
@@ -1045,6 +1107,11 @@ def _apply_timer():
         payload = Link.inbox.get_nowait()  # only the newest scene matters
     if payload is not None:
         try:
+            if Link.units_url != Link.url:  # first scene from this project: millimetres, and show its link
+                setup_units(bpy.context.scene)
+                Link.units_url = Link.url
+                if bpy.context.scene.voicecad_url != Link.url:
+                    bpy.context.scene.voicecad_url = Link.url
             apply_scene(payload)
             Link.applied_revision = payload["revision"]
             Link.status = "Connected — in sync (revision %d)" % payload["revision"]
@@ -1062,8 +1129,12 @@ def _apply_timer():
     return 0.15
 
 
-def start(url):
+def start(url, follow=None):
+    """Start mirroring. url=None waits for the paired browser to open a project (auto mode)."""
     stop()
+    Link.following = bool(LINK_CODE and site_root()) if follow is None else follow
+    Link.last_follow = 0.0
+    Link.units_url = None
     Link.url = url
     Link.key = ""
     Link.applied_revision = None
@@ -1096,6 +1167,11 @@ class VOICECAD_OT_connect(bpy.types.Operator):
     bl_description = "Mirror the VoiceCAD scene into this Blender scene (units are set to millimetres)"
 
     def execute(self, context):
+        if LINK_CODE and site_root():
+            # Paired with a browser: connect to whatever project it has open (falls back to the typed link).
+            typed = effective_url(context.scene.voicecad_url)
+            start(typed if typed and typed != LOCAL_URL else None, follow=True)
+            return {"FINISHED"}
         setup_units(context.scene)
         url = effective_url(context.scene.voicecad_url)
         if url != context.scene.voicecad_url:
@@ -1129,6 +1205,8 @@ class VOICECAD_PT_panel(bpy.types.Panel):
         else:
             layout.operator("voicecad.connect", icon="LINKED")
         layout.label(text=Link.status)
+        if LINK_CODE and site_root():
+            layout.label(text="Follows the project open in your browser", icon="LINKED")
         layout.label(text="Cyan wireframe = proposed, not applied")
         layout.separator()
         layout.label(text=TOOLS_LINE, icon="MODIFIER")
@@ -1145,6 +1223,15 @@ def register():
     bpy.types.Scene.voicecad_url = bpy.props.StringProperty(
         name="VoiceCAD backend", default=DEFAULT_URL,
         description="VoiceCAD scene link (https://…/s/<id>) or the local app (http://127.0.0.1:8787)")
+    if LINK_CODE and site_root():
+        # Paired with a browser: connect by itself shortly after Blender starts, and wait for a project to be opened.
+        bpy.app.timers.register(_auto_start, first_interval=2.0, persistent=True)
+
+
+def _auto_start():
+    if not Link.running:
+        start(None, follow=True)
+    return None  # run once
 
 
 def unregister():
