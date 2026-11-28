@@ -125,7 +125,7 @@ How it works:
 Limits: one flat level (no groups inside groups); no lock or hide; Blender receives the parts but not the
 grouping; a part's colour or holes are edited on the part, not the group.
 
-## M. Professional interactions and materials (branch `feat/pro-interactions-materials`, not merged)
+## M. Professional interactions and materials (merged to `main` in pull request #12)
 
 Built on top of the teammate branch `feat/box-select-ungroup-delete` (merged in, not rewritten).
 

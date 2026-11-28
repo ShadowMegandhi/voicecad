@@ -47,7 +47,7 @@ and resize already exist in `server/store.ts` (`groupMembers()` finds members by
 - `mcp/tools.ts`: `group_objects { name?, targets? }`, `ungroup { target }`; update descriptions of rotate / duplicate / rename / select to say a design name is accepted.
 - Tests: `tests/grouping.test.ts` covering the 25-step acceptance list in the brief that applies to flat groups.
 
-## Professional interactions and materials (branch `feat/pro-interactions-materials`)
+## Professional interactions and materials (merged to `main`, pull request #12)
 
 | Task | Status | Evidence / next change |
 | --- | --- | --- |

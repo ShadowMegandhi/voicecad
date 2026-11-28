@@ -1,12 +1,12 @@
 # Build status
 
-Updated 2026-11-28 ~4:30 pm EST.
+Updated 2026-11-28 ~4:00 pm EST.
 
-- **Branch:** `feat/pro-interactions-materials` (from `origin/main`; `origin/feat/box-select-ungroup-delete` and `origin/main` at `5842c53` merged in)
-- **Last checkpoint:** professional interactions (Z box-select, Delete key, shortcuts + reference) and the material system (36 presets, textures, inspector, typed/voice, Blender payload); pull request open against `main`, not merged
+- **Branch:** `main` at `9513934` (pull request #12, `feat/pro-interactions-materials`, merged 2026-11-28; it also brought in `feat/box-select-ungroup-delete`)
+- **Last checkpoint:** professional interactions (Z box-select, Delete key, shortcuts + reference) and the material system (36 presets, textures, inspector, typed/voice, Blender payload); merged to `main`
 - **`npm run check`:** passes (typecheck, 243 tests, build)
-- **Hosted site:** serving `main` (none of this is live until the branch is merged)
-- **Current focus:** owner review of this branch; see section M of `HANDOFF.md`
+- **Hosted site:** serving `main` at `9513934` — the build that followed the merge succeeded and the live bundle contains the new features (checked by its contents; not clicked through on the hosted site)
+- **Current focus:** none in progress; the next owed check is running the new material code in Blender (section M of `HANDOFF.md`)
 - **Blockers:** none
 - **Unverified:** the Blender side of materials (Blender is not installed on the build machine — the add-on only compiles), real VoiceOS speech, custom texture upload (not built)
 
