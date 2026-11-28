@@ -8,6 +8,7 @@ import {
 } from './projects';
 import { addonLink, voiceOsLink } from './toolsLink';
 import { ToolsStatus } from './ToolsStatus';
+import { HomeModel } from './HomeModel';
 import './home.css';
 
 interface Summary {
@@ -81,10 +82,16 @@ function Hero({ onCreated }: { onCreated: (p: SavedProject[]) => void }) {
 
   return (
     <section className="home-hero">
+      <div className="home-copy">
       <div className="home-brand">
         <div className="logo"><Box size={18} /></div>
-        <h1>VoiceCAD <span>— Speak. Verify. Build.</span></h1>
+        <span className="home-wordmark">VoiceCAD</span>
+        <span className="home-tagline">Speak. Verify. Build.</span>
       </div>
+      <span className="home-eyebrow">Voice-controlled parametric CAD</span>
+      <h1 className="home-headline">
+        <span className="hl-wire">Thought</span> <span className="hl-dim">becomes</span> <span className="hl-solid">geometry.</span>
+      </h1>
       <p className="home-pitch">
         Describe a part out loud, check every change before it lands, and come away with a model you can print or render.
       </p>
@@ -110,6 +117,8 @@ function Hero({ onCreated }: { onCreated: (p: SavedProject[]) => void }) {
         </button>
       )}
       {error && <p className="home-error" role="alert">{error}</p>}
+      </div>
+      <HomeModel />
     </section>
   );
 }
