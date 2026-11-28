@@ -5,10 +5,11 @@ import { DEFAULT_COLOR, parseColor } from '../shared/colors';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { DIM_KEYS, aabbHalf, boxesOverlap, extents, holeLength, holeProblem, volume } from '../shared/geometry';
 import type {
-  Axis, BlenderStatus, CadObject, Change, Command, CommandMeta, CommandResult, DimKey, Dimensions, HistoryEntry, Hole,
-  LengthInput, McpStatus, PartInput, PendingOperation, SceneState, Shape, Vec3,
+  Axis, BlenderExportFormat, BlenderStatus, CadObject, Change, Command, CommandMeta, CommandResult, DimKey, Dimensions,
+  ExportJob, HistoryEntry, Hole, LengthInput, MaterialName, McpStatus, PartInput, PendingOperation, SceneState, Shape, Vec3,
 } from '../shared/types';
-import { SHAPES } from '../shared/types';
+import { BLENDER_EXPORT_FORMATS, MATERIALS, MAX_BEVEL_MM, MAX_SMOOTH, SHAPES } from '../shared/types';
+import { meshKey, needsBlenderMesh } from '../shared/finish';
 import { UnitError, fmt, fmtMm, toMm } from '../shared/units';
 
 /** A validation failure. The message is shown to the user and returned over MCP. */
@@ -59,6 +60,11 @@ export class SceneStore {
   private blenderAliveLast = false;
   private ai = { enabled: false, model: null as string | null, busy: false };
   private listeners = new Set<(e: StoreEvent) => void>();
+  private projectName = 'Untitled project';
+  /** Object id → mesh key of the finished mesh Blender uploaded for it (see shared/finish.ts). */
+  private blenderMeshes: Record<string, string> = {};
+  private exports: ExportJob[] = [];
+  private nextExport = 1;
 
   // ---------- persistence (hosted mode, see server/hosted.ts) ----------
 
@@ -111,7 +117,58 @@ export class SceneStore {
       mcp: this.mcpStatus(),
       blender: this.blenderStatus(),
       ai: this.ai,
+      projectName: this.projectName ?? 'Untitled project',
+      blenderMeshes: this.currentMeshes(),
+      exports: this.exports ?? [],
     });
+  }
+
+  // ---------- project, Blender meshes and exports ----------
+
+  /** Uploaded Blender meshes that still match their object (older scenes may lack the field). */
+  private currentMeshes(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const o of this.objects) {
+      const k = this.blenderMeshes?.[o.id];
+      if (k && needsBlenderMesh(o) && k === meshKey(o)) out[o.id] = k;
+    }
+    return out;
+  }
+
+  setProjectName(name: string) {
+    const clean = name.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!clean) throw new CadError('A project needs a name.');
+    this.projectName = clean;
+    this.publish();
+  }
+
+  /** Blender finished computing an object's mesh. Returns false if it is stale (the object changed since). */
+  blenderMeshUploaded(objectId: string, key: string): boolean {
+    const obj = this.objects.find((o) => o.id === objectId);
+    if (!obj || !needsBlenderMesh(obj) || meshKey(obj) !== key) return false;
+    this.blenderMeshes = { ...(this.blenderMeshes ?? {}), [objectId]: key };
+    this.publish();
+    return true;
+  }
+
+  requestExport(format: string): ExportJob {
+    if (!BLENDER_EXPORT_FORMATS.includes(format as BlenderExportFormat)) throw new CadError(`Blender can export ${BLENDER_EXPORT_FORMATS.join(', ')}.`);
+    if (!this.blenderStatus().connected) throw new CadError('Connect Blender first: it makes the file. (Use Connect in the status bar.)');
+    if (this.objects.length === 0) throw new CadError('The scene is empty — nothing to export.');
+    const job: ExportJob = { id: `exp_${this.nextExport++}`, format: format as BlenderExportFormat, status: 'waiting', requestedAt: Date.now() };
+    this.exports = [...(this.exports ?? []).slice(-4), job];
+    this.publish();
+    return job;
+  }
+
+  finishExport(id: string, result: { size: number } | { error: string }) {
+    const job = (this.exports ?? []).find((j) => j.id === id);
+    if (!job || job.status !== 'waiting') return false;
+    this.exports = this.exports.map((j) => (j.id !== id ? j : 'error' in result
+      ? { ...j, status: 'failed' as const, message: result.error.slice(0, 200) }
+      : { ...j, status: 'ready' as const, size: result.size }));
+    this.publish();
+    return true;
   }
 
   /** Exact parametric project state. Pending (unconfirmed) geometry is never exported. */
@@ -188,12 +245,22 @@ export class SceneStore {
     if (appliedRevision !== null && appliedRevision !== before) this.publish();
     const p = this.pending;
     const deleting = deletingIdsOf(p, this.objects);
+    // The add-on only re-reads the scene when this key changes, so it covers export requests and mesh requests too.
+    const waiting = (this.exports ?? []).filter((j) => j.status === 'waiting').map((j) => j.id).join(',');
+    const wanted = this.objects.filter((o) => needsBlenderMesh(o) && this.blenderMeshes?.[o.id] !== meshKey(o)).map((o) => o.id).join(',');
     return structuredClone({
-      key: `${this.revision}:${p?.id ?? '-'}`,
+      key: `${this.revision}:${p?.id ?? '-'}:${waiting}:${wanted}`,
       revision: this.revision,
       units: 'mm',
-      objects: this.objects.map((o) => ({ ...o, pendingDelete: deleting.has(o.id) })),
+      objects: this.objects.map((o) => ({
+        ...o,
+        pendingDelete: deleting.has(o.id),
+        meshKey: meshKey(o),
+        // Ask Blender to send back the finished mesh when only Blender can build it and we don't have it yet.
+        wantMesh: needsBlenderMesh(o) && this.blenderMeshes?.[o.id] !== meshKey(o),
+      })),
       previews: ghostsOf(p),
+      exports: (this.exports ?? []).filter((j) => j.status === 'waiting'),
     });
   }
 
@@ -754,6 +821,31 @@ export class SceneStore {
           ]);
       }
 
+      case 'finish': {
+        const before = this.resolve(cmd.target);
+        if (cmd.bevel === undefined && cmd.smooth === undefined) throw new CadError('Say how round the edges should be (e.g. 3 mm) or how smooth (level 1–3).');
+        const after: CadObject = { ...before };
+        const changes: Change[] = [];
+        if (cmd.bevel !== undefined) {
+          const bevel = toMm(this.finite(cmd.bevel, 'Edge rounding'), cmd.unit);
+          if (bevel < 0) throw new CadError('Edge rounding cannot be negative.');
+          if (bevel > MAX_BEVEL_MM) throw new CadError(`Edge rounding is limited to ${MAX_BEVEL_MM} mm.`);
+          const smallest = Math.min(...Object.values(before.dimensions).filter((v): v is number => typeof v === 'number'));
+          if (bevel > 0 && bevel * 2 >= smallest) throw new CadError(`${fmtMm(bevel)} rounding is too big for "${before.name}" (its smallest size is ${fmtMm(smallest)}).`);
+          after.bevel = bevel || undefined;
+          changes.push({ label: 'Rounded edges', from: before.bevel ? fmtMm(before.bevel) : 'none', to: bevel ? fmtMm(bevel) : 'none' });
+        }
+        if (cmd.smooth !== undefined) {
+          const smooth = Math.round(this.finite(cmd.smooth, 'Smoothing'));
+          if (smooth < 0 || smooth > MAX_SMOOTH) throw new CadError(`Smoothing level must be 0 to ${MAX_SMOOTH}.`);
+          after.smooth = smooth || undefined;
+          changes.push({ label: 'Smoothing', from: String(before.smooth ?? 0), to: String(smooth) });
+        }
+        if ((after.bevel ?? 0) === (before.bevel ?? 0) && (after.smooth ?? 0) === (before.smooth ?? 0)) throw new CadError(`"${before.name}" already has that finish.`);
+        return this.makeOp('modify', meta, 'Finish', `Finish "${before.name}": ${changes.map((c) => `${c.label.toLowerCase()} ${c.from} → ${c.to}`).join(', ')} (built by Blender)`,
+          before, after, changes);
+      }
+
       case 'remove_holes': {
         const before = this.resolve(cmd.target);
         if (before.holes.length === 0) throw new CadError(`"${before.name}" has no holes.`);
@@ -859,12 +951,18 @@ export class SceneStore {
         return this.result(true, 'none', target ? `Selected "${target.name}".` : 'Selection cleared.');
       }
 
-      if (cmd.type === 'color' || cmd.type === 'rename') {
+      if (cmd.type === 'color' || cmd.type === 'rename' || cmd.type === 'material') {
         if (this.pending) throw new CadError('Confirm or cancel the pending operation first.');
         const obj = this.resolve(cmd.target);
         let next: CadObject;
         let label: string;
-        if (cmd.type === 'color') {
+        if (cmd.type === 'material') {
+          const material = String(cmd.material ?? '').trim().toLowerCase() as MaterialName;
+          if (!MATERIALS.includes(material)) throw new CadError(`Unsupported material "${cmd.material}". Choose ${MATERIALS.join(', ')}.`);
+          if (material === obj.material) throw new CadError(`"${obj.name}" is already ${material}.`);
+          next = { ...obj, material };
+          label = `Set material of "${obj.name}" to ${material}`;
+        } else if (cmd.type === 'color') {
           const color = parseColor(String(cmd.color ?? ''));
           if (!color) throw new CadError(`Unsupported colour "${cmd.color}". Use a common colour name or #rrggbb.`);
           if (color === obj.color) throw new CadError(`"${obj.name}" is already that colour.`);
@@ -1000,6 +1098,9 @@ export class SceneStore {
       .map((o) => `• ${o.name} [${o.id}]${o.group ? ` (part of "${o.group}")` : ''} — ${o.shape}, ${dimsText(o.shape, o.dimensions)}; centre ${posText(o.position)}; `
         + `rotation X ${fmt(o.rotation.x)}° Y ${fmt(o.rotation.y)}° Z ${fmt(o.rotation.z)}°; colour ${o.color}`
         + (o.holes.length ? `; ${o.holes.length} through-hole(s): ${o.holes.map((h) => `⌀${fmt(h.diameter)} mm along ${h.axis.toUpperCase()}`).join(', ')}` : '')
+        + (o.material ? `; material ${o.material}` : '')
+        + (o.bevel ? `; edges rounded ${fmtMm(o.bevel)}` : '')
+        + (o.smooth ? `; smoothing level ${o.smooth}` : '')
         + (o.id === this.selectedId ? ' (selected)' : ''))
       .join('\n');
   }

@@ -6,6 +6,7 @@ import { AI_MODEL, type Complete, aiConfigured, claudeComplete, design, explainA
 import { toMm } from '../shared/units';
 import { normalize, parseCommand, stripPolite } from './parser';
 import { SceneStore, type StoreEvent } from './store';
+import { MAX_EXPORT_BYTES, MAX_MESH_TRIANGLES, meshKey } from '../shared/finish';
 
 const SOURCES: CommandSource[] = ['mcp', 'text', 'manual'];
 
@@ -17,6 +18,28 @@ const TYPICAL = {
 /** A millimetre value expressed in the command's own unit, so it converts back to exactly that many mm. */
 const fromMm = (mm: number, unit: string | undefined) => mm / toMm(1, unit);
 
+/** Storage for large Blender results (meshes, exported files), kept outside the scene JSON. */
+export interface BlobStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string, ttlSeconds: number): Promise<void>;
+}
+
+export function memoryBlobs(): BlobStore {
+  const m = new Map<string, { v: string; until: number }>();
+  return {
+    get: async (k) => {
+      const e = m.get(k);
+      if (!e || e.until < Date.now()) { m.delete(k); return null; }
+      return e.v;
+    },
+    set: async (k, v, ttl) => { m.set(k, { v, until: Date.now() + ttl * 1000 }); },
+  };
+}
+
+const MESH_TTL_S = 60 * 60 * 24 * 365;
+const EXPORT_TTL_S = 60 * 60 * 24;
+const EXPORT_TYPES: Record<string, string> = { glb: 'model/gltf-binary', fbx: 'application/octet-stream', obj: 'text/plain' };
+
 export interface ConnectOptions {
   /** Source of blender/voicecad_bridge.py, served pre-configured for this scene. */
   blenderAddon?: string;
@@ -26,8 +49,9 @@ export interface ConnectOptions {
   mcpOverUrl?: boolean;
 }
 
-export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean; connect?: ConnectOptions } = {}) {
+export function createApp(store = new SceneStore(), opts: { complete?: Complete; tick?: boolean; connect?: ConnectOptions; blobs?: BlobStore } = {}) {
   const app = express();
+  const blobs = opts.blobs ?? memoryBlobs();
   // The AI designer is on only when a model backend is available (an API key, or one injected by tests).
   const complete = opts.complete ?? (aiConfigured() ? claudeComplete() : null);
   store.setAi({ enabled: complete !== null, model: complete ? AI_MODEL : null });
@@ -51,7 +75,10 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
       store.setAi({ busy: false });
     }
   };
-  app.use(express.json({ limit: '100kb' }));
+  // Blender uploads finished meshes and exported files, which are larger than any normal request.
+  const smallJson = express.json({ limit: '100kb' });
+  const largeJson = express.json({ limit: '6mb' });
+  app.use((req, res, next) => (req.method === 'POST' && req.path.startsWith('/api/blender/') ? largeJson : smallJson)(req, res, next));
 
   /** Build command metadata. Tool calls from the MCP server identify themselves with headers. */
   const metaOf = (req: Request, fallback: CommandSource = 'manual'): CommandMeta => {
@@ -182,6 +209,83 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
   });
 
   // Heartbeat from the stdio MCP server process, so the UI can show its real status.
+  // ---------- project ----------
+
+  app.post('/api/project', (req, res) => {
+    try {
+      store.setProjectName(String((req.body as { name?: unknown } | undefined)?.name ?? ''));
+      res.json({ ok: true, name: store.getState().projectName });
+    } catch (e) {
+      res.status(422).json({ ok: false, message: e instanceof Error ? e.message : 'Invalid name' });
+    }
+  });
+
+  /** Small summary for the home page's project list. */
+  app.get('/api/summary', (_req, res) => {
+    const s = store.getState();
+    res.json({ name: s.projectName, objects: s.objects.length, revision: s.revision });
+  });
+
+  // ---------- Blender results: finished meshes and exported files ----------
+
+  // The add-on uploads the mesh it built (bevel / smoothing) in the object's local VoiceCAD frame (mm, Y up).
+  app.post('/api/blender/mesh', async (req, res) => {
+    const b = (req.body ?? {}) as { id?: unknown; key?: unknown; positions?: unknown; indices?: unknown };
+    const id = String(b.id ?? '');
+    const key = String(b.key ?? '');
+    const positions = b.positions;
+    const indices = b.indices;
+    const finite = (a: unknown): a is number[] => Array.isArray(a) && a.every((v) => typeof v === 'number' && Number.isFinite(v));
+    if (!/^[\w-]{1,40}$/.test(id) || !/^[a-z0-9]{1,16}$/.test(key) || !finite(positions) || !finite(indices)
+      || positions.length % 3 !== 0 || indices.length % 3 !== 0 || indices.length / 3 > MAX_MESH_TRIANGLES
+      || indices.some((i) => i < 0 || i >= positions.length / 3 || !Number.isInteger(i))) {
+      return res.status(400).json({ ok: false, message: 'Bad mesh upload.' });
+    }
+    const obj = store.getState().objects.find((o) => o.id === id);
+    if (!obj || meshKey(obj) !== key) return res.json({ ok: false, stale: true });
+    await blobs.set(`mesh:${id}:${key}`, JSON.stringify({ positions, indices }), MESH_TTL_S);
+    res.json({ ok: store.blenderMeshUploaded(id, key) });
+  });
+
+  app.get('/api/blender/mesh/:id', async (req, res) => {
+    const key = store.getState().blenderMeshes[req.params.id];
+    const data = key ? await blobs.get(`mesh:${req.params.id}:${key}`) : null;
+    if (!data) return res.status(404).json({ ok: false, message: 'No Blender mesh for this object yet.' });
+    res.type('application/json').send(data);
+  });
+
+  app.post('/api/export/request', (req, res) => {
+    try {
+      const job = store.requestExport(String((req.body as { format?: unknown } | undefined)?.format ?? ''));
+      res.json({ ok: true, job });
+    } catch (e) {
+      res.status(422).json({ ok: false, message: e instanceof Error ? e.message : 'Export failed' });
+    }
+  });
+
+  // The add-on uploads the exported file (base64) or the reason it failed.
+  app.post('/api/blender/export/:id', async (req, res) => {
+    const b = (req.body ?? {}) as { data?: unknown; error?: unknown };
+    const id = req.params.id;
+    if (typeof b.error === 'string') return res.json({ ok: store.finishExport(id, { error: b.error }) });
+    if (typeof b.data !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(b.data)) return res.status(400).json({ ok: false, message: 'Bad export upload.' });
+    const size = Buffer.byteLength(b.data, 'base64'); // exact decoded size (accounts for padding)
+    if (size > MAX_EXPORT_BYTES) return res.json({ ok: store.finishExport(id, { error: `The file is ${(size / 1e6).toFixed(1)} MB; the limit is ${MAX_EXPORT_BYTES / 1e6} MB.` }) });
+    if (!store.getState().exports.some((j) => j.id === id && j.status === 'waiting')) return res.json({ ok: false });
+    await blobs.set(`export:${id}`, b.data, EXPORT_TTL_S);
+    res.json({ ok: store.finishExport(id, { size }) });
+  });
+
+  app.get('/api/export/file/:id', async (req, res) => {
+    const job = store.getState().exports.find((j) => j.id === req.params.id && j.status === 'ready');
+    const data = job ? await blobs.get(`export:${job.id}`) : null;
+    if (!job || !data) return res.status(404).json({ ok: false, message: 'That export is not available (it may have expired).' });
+    const slug = store.getState().projectName.replace(/[^\w-]+/g, '-').toLowerCase().replace(/^-+|-+$/g, '') || 'voicecad';
+    res.setHeader('Content-Type', EXPORT_TYPES[job.format] ?? 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}.${job.format}"`);
+    res.send(Buffer.from(data, 'base64'));
+  });
+
   // ---------- "Connect" panel: how to link VoiceOS and Blender to THIS scene ----------
 
   /** This scene's backend URL as seen from outside (hosted mode passes it in; locally it's the Host). */

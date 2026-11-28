@@ -1,7 +1,7 @@
 // Builds the hosted site in Vercel's Build Output API format (.vercel/output), which Vercel deploys as-is:
 //   static/                 the Vite web app (dist/)
 //   functions/api.func/     server/hosted.ts bundled into one file (Express + scene engine + AI designer)
-//   config.json             routes: "/" → new scene, /s/<id> → app, /s/<id>/api/* → the function
+//   config.json             routes: "/" → home page, "/new" → new scene, /s/<id> → app, /s/<id>/api/* → the function
 // Run by Vercel on every push (vercel.json buildCommand). Locally: `npm run build:vercel`.
 import { build } from 'esbuild';
 import { execSync } from 'node:child_process';
@@ -14,7 +14,8 @@ const out = path.join(root, '.vercel', 'output');
 const fn = path.join(out, 'functions', 'api.func');
 
 rmSync(out, { recursive: true, force: true });
-execSync('npx vite build', { cwd: root, stdio: 'inherit' });
+// VITE_HOSTED turns on the home page at "/" (local `npm run dev` opens straight into the editor).
+execSync('npx vite build', { cwd: root, stdio: 'inherit', env: { ...process.env, VITE_HOSTED: '1' } });
 
 mkdirSync(fn, { recursive: true });
 cpSync(path.join(root, 'dist'), path.join(out, 'static'), { recursive: true });
@@ -47,8 +48,9 @@ writeFileSync(path.join(out, 'config.json'), JSON.stringify({
   routes: [
     { src: '^/s/([a-z0-9]+)/api/(.*)$', dest: '/api?__sid=$1&__path=$2' },
     { src: '^/s/([a-z0-9]+)/mcp/?$', dest: '/api?__sid=$1&__path=mcp' }, // VoiceOS connects here by URL
-    { src: '^/$', dest: '/api?__new=1' },
+    { src: '^/new/?$', dest: '/api?__new=1' }, // straight into a fresh scene (old "/" behaviour, kept for links)
     { handle: 'filesystem' },
+    { src: '^/$', dest: '/index.html' }, // home page: saved projects, new project, open a shared link
     { src: '^/s/[a-z0-9]+/?$', dest: '/index.html' },
   ],
 }, null, 2));

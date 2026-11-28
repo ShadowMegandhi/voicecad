@@ -16,7 +16,7 @@ const URL_CLIENT = 'voiceos (url)';
 const URL_LINK_MS = 30 * 60_000;
 
 const SESSION_RE = /^[a-z0-9]{6,32}$/;
-const SCENE_TTL_S = 60 * 60 * 24 * 14; // scenes expire after 14 days without changes
+const SCENE_TTL_S = 60 * 60 * 24 * 365; // projects are kept for a year after their last change
 const LOCK_MS = 30_000;
 const LOCK_WAIT_MS = 28_000;
 const EVENTS_POLL_MS = 700;
@@ -115,8 +115,13 @@ function json(res: ServerResponse, status: number, body: unknown) {
 }
 
 /** Run the regular Express app on one loaded scene and wait until the response is finished. */
-function runApp(store: SceneStore, req: IncomingMessage, res: ServerResponse): Promise<StoreEvent[]> {
-  const { app } = createApp(store, { tick: false, connect: { blenderAddon, mcpOverUrl: true } });
+function runApp(sid: string, store: SceneStore, req: IncomingMessage, res: ServerResponse): Promise<StoreEvent[]> {
+  // Blender's meshes and exported files are kept beside the scene, not inside its JSON.
+  const blobs = {
+    get: (k: string) => kv.get(`voicecad:blob:${sid}:${k}`),
+    set: (k: string, v: string, ttl: number) => kv.set(`voicecad:blob:${sid}:${k}`, v, ttl),
+  };
+  const { app } = createApp(store, { tick: false, blobs, connect: { blenderAddon, mcpOverUrl: true } });
   // Error/warning pop-ups normally travel over the live stream; collect them so streamEvents can deliver them.
   const notices: StoreEvent[] = [];
   const unsubscribe = store.subscribe((e) => { if (e.type === 'notice') notices.push(e); });
@@ -220,7 +225,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     await withLock(sid, async () => {
       const { store, raw } = await loadStore(sid);
-      const notices = await runApp(store, req, res);
+      const notices = await runApp(sid, store, req, res);
       const next = store.serialize();
       if (next !== raw) await kv.set(sceneKey(sid), next, SCENE_TTL_S);
       if (notices.length) {

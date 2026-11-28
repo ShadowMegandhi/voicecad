@@ -5,7 +5,9 @@ import { PenLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { exportStl } from '../shared/stl';
 import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
-import { api, apiUrl, download, useScene } from './api';
+import { BLENDER_EXPORT_FORMATS } from '../shared/types';
+import { API_BASE, api, apiUrl, download, useScene } from './api';
+import { currentProjectId, renameProject, upsertProject } from './projects';
 import { ConnectPanel } from './ConnectPanel';
 import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
 import { DrawPanel, type DrawState, addPoint, drawPoints, newDraw } from './Draw';
@@ -17,7 +19,7 @@ const VIEWS: { name: ViewName; label: string }[] = [
 ];
 
 export default function App() {
-  const { state, live, toasts, dismiss } = useScene();
+  const { state, live, toasts, dismiss, notify } = useScene();
   const [showDims, setShowDims] = useState(true);
   const [view, setView] = useState<ViewRequest>({ name: 'iso', nonce: 0 });
   const [project, setProject] = useState('Untitled project');
@@ -28,6 +30,40 @@ export default function App() {
   const [cmdText, setCmdText] = useState('');
   const cmdInput = useRef<HTMLInputElement>(null);
   const useExample = (text: string) => { setCmdText(text); cmdInput.current?.focus(); };
+  const editingName = useRef(false);
+  const skipNameCommit = useRef(false);
+  const recordedOpen = useRef(false);
+  const serverName = state?.projectName;
+
+  // The header shows the server's project name; it is only overridden while the user is typing a new one.
+  useEffect(() => {
+    if (serverName !== undefined && !editingName.current) setProject(serverName);
+  }, [serverName]);
+
+  // Hosted projects are remembered in this browser so the home page can list them.
+  useEffect(() => {
+    const id = currentProjectId();
+    if (!id || serverName === undefined) return;
+    upsertProject(recordedOpen.current ? { id, name: serverName } : { id, name: serverName, openedAt: Date.now() });
+    recordedOpen.current = true;
+  }, [serverName]);
+
+  const commitName = async () => {
+    editingName.current = false;
+    const current = state?.projectName ?? project;
+    const next = project.replace(/\s+/g, ' ').trim();
+    if (skipNameCommit.current || !next || next === current) {
+      skipNameCommit.current = false;
+      setProject(current);
+      return;
+    }
+    try {
+      setProject(await renameProject(API_BASE, next));
+    } catch (err) {
+      setProject(current);
+      notify('error', err instanceof Error ? err.message : 'Could not rename the project.');
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -71,8 +107,23 @@ export default function App() {
             <small>Speak. Verify. Build.</small>
           </div>
         </div>
-        <label className="project-wrap" title="Project name — used for export file names">
-          <input className="project" value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project name" />
+        {API_BASE && (
+          <a className="tb" href="/" title="All your projects" style={{ textDecoration: 'none', color: 'var(--muted)' }}>← Projects</a>
+        )}
+        <label className="project-wrap" title="Project name — saved with the project and used for export file names">
+          <input
+            className="project"
+            value={project}
+            maxLength={80}
+            onFocus={() => { editingName.current = true; }}
+            onChange={(e) => setProject(e.target.value)}
+            onBlur={() => void commitName()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+              if (e.key === 'Escape') { skipNameCommit.current = true; e.currentTarget.blur(); }
+            }}
+            aria-label="Project name"
+          />
           <Pencil size={11} />
         </label>
         <div className="sep" />
@@ -120,6 +171,21 @@ export default function App() {
             <div className="menu right">
               <button onClick={exportJson}>Project JSON <small>exact parametric state</small></button>
               <button onClick={exportStlFile} disabled={state.objects.length === 0}>STL mesh <small>units: millimetres</small></button>
+              <div className="menu-sep">Via Blender {state.blender.connected ? '' : '· connect Blender first'}</div>
+              {BLENDER_EXPORT_FORMATS.map((f) => (
+                <button key={f} disabled={!state.blender.connected || state.objects.length === 0} onClick={() => void api.exportViaBlender(f)}>
+                  {f.toUpperCase()} <small>{f === 'glb' ? 'web / AR, with materials' : f === 'fbx' ? 'Unity, Unreal, other 3D apps' : 'universal mesh'}</small>
+                </button>
+              ))}
+              {state.exports.slice().reverse().map((j) => (
+                <div key={j.id} className="export-job">
+                  {j.status === 'ready'
+                    ? <a href={apiUrl(`/api/export/file/${j.id}`)} download>⬇ {j.format.toUpperCase()} ready ({j.size ? `${Math.max(1, Math.round(j.size / 1024))} KB` : ''})</a>
+                    : j.status === 'waiting'
+                      ? <span>{j.format.toUpperCase()}: Blender is exporting…</span>
+                      : <span className="error-text">{j.format.toUpperCase()} failed: {j.message}</span>}
+                </div>
+              ))}
             </div>
           )}
         </div>

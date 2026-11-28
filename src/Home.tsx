@@ -1,0 +1,289 @@
+// Home page of the hosted site ("/"): start a new project, reopen ones saved in this browser, or open a shared link.
+import { ArrowRight, Box, Link2, Mic, Pencil, Plus, Trash2, Wand2 } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  DEFAULT_PROJECT_NAME, loadProjects, newProjectId, parseProjectRef, removeProject, renameProject, upsertProject,
+  type SavedProject,
+} from './projects';
+import './home.css';
+
+interface Summary {
+  name: string;
+  objects: number;
+}
+
+type SummaryState = { status: 'loading' } | { status: 'ok'; summary: Summary } | { status: 'error' };
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export function timeAgo(ts: number, now = Date.now()): string {
+  const d = Math.max(0, now - ts);
+  if (d < MINUTE) return 'just now';
+  if (d < HOUR) return `${Math.floor(d / MINUTE)}m ago`;
+  if (d < DAY) return `${Math.floor(d / HOUR)}h ago`;
+  if (d < 30 * DAY) return `${Math.floor(d / DAY)}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+const projectBase = (id: string) => `/s/${id}`;
+
+async function fetchSummary(id: string): Promise<Summary> {
+  const res = await fetch(`${projectBase(id)}/api/summary`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json() as Partial<Summary>;
+  if (typeof data.name !== 'string' || typeof data.objects !== 'number') throw new Error('Bad summary');
+  return { name: data.name, objects: data.objects };
+}
+
+export default function Home() {
+  const [projects, setProjects] = useState<SavedProject[]>(() => loadProjects());
+
+  return (
+    <div className="home">
+      <main className="home-inner">
+        <Hero onCreated={setProjects} />
+        <ProjectList projects={projects} setProjects={setProjects} />
+        <OpenShared />
+        <ConnectInfo />
+      </main>
+    </div>
+  );
+}
+
+function Hero({ onCreated }: { onCreated: (p: SavedProject[]) => void }) {
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState(DEFAULT_PROJECT_NAME);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const create = async (e?: FormEvent) => {
+    e?.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const id = newProjectId();
+    const wanted = name.trim() || DEFAULT_PROJECT_NAME;
+    try {
+      const saved = await renameProject(projectBase(id), wanted);
+      onCreated(upsertProject({ id, name: saved, openedAt: Date.now() }));
+      window.location.assign(projectBase(id));
+    } catch (err) {
+      setBusy(false);
+      setError(err instanceof Error ? err.message : 'Could not create the project. Try again.');
+    }
+  };
+
+  return (
+    <section className="home-hero">
+      <div className="home-brand">
+        <div className="logo"><Box size={18} /></div>
+        <h1>VoiceCAD <span>— Speak. Verify. Build.</span></h1>
+      </div>
+      <p className="home-pitch">
+        Describe a part out loud, check every change before it lands, and come away with a model you can print or render.
+      </p>
+      {naming ? (
+        <form className="home-new" onSubmit={create}>
+          <input
+            autoFocus
+            value={name}
+            maxLength={80}
+            onChange={(e) => setName(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            aria-label="Name for the new project"
+            disabled={busy}
+          />
+          <button type="submit" className="btn primary home-big" disabled={busy}>
+            {busy ? 'Creating…' : <>Create <ArrowRight size={15} /></>}
+          </button>
+          <button type="button" className="btn" onClick={() => setNaming(false)} disabled={busy}>Cancel</button>
+        </form>
+      ) : (
+        <button className="btn primary home-big" onClick={() => setNaming(true)}>
+          <Plus size={16} /> New project
+        </button>
+      )}
+      {error && <p className="home-error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function ProjectList({ projects, setProjects }: { projects: SavedProject[]; setProjects: (p: SavedProject[]) => void }) {
+  const [summaries, setSummaries] = useState<Record<string, SummaryState>>({});
+  const ids = projects.map((p) => p.id).join(',');
+
+  useEffect(() => {
+    let cancelled = false;
+    const list = ids ? ids.split(',') : [];
+    setSummaries(Object.fromEntries(list.map((id) => [id, { status: 'loading' } as SummaryState])));
+    // All summaries load in parallel; each row updates as soon as its own answer arrives.
+    for (const id of list) {
+      fetchSummary(id)
+        .then((summary) => { if (!cancelled) setSummaries((s) => ({ ...s, [id]: { status: 'ok', summary } })); })
+        .catch(() => { if (!cancelled) setSummaries((s) => ({ ...s, [id]: { status: 'error' } })); });
+    }
+    return () => { cancelled = true; };
+  }, [ids]);
+
+  const onRenamed = (id: string, name: string) => {
+    setProjects(upsertProject({ id, name }));
+    setSummaries((s) => {
+      const cur = s[id];
+      return cur?.status === 'ok' ? { ...s, [id]: { status: 'ok', summary: { ...cur.summary, name } } } : s;
+    });
+  };
+
+  return (
+    <section className="home-section">
+      <h2>Your projects</h2>
+      {projects.length === 0 ? (
+        <p className="home-empty">
+          No projects yet. Projects you create or open in this browser will show up here, so you can come back to them.
+        </p>
+      ) : (
+        <>
+          <ul className="home-projects">
+            {projects.map((p) => (
+              <ProjectRow
+                key={p.id}
+                project={p}
+                summary={summaries[p.id] ?? { status: 'loading' }}
+                onRenamed={(name) => onRenamed(p.id, name)}
+                onRemove={() => setProjects(removeProject(p.id))}
+              />
+            ))}
+          </ul>
+          <p className="home-note">This list is saved in this browser only. Removing a project here does not delete it — its link still works.</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ProjectRow({ project, summary, onRenamed, onRemove }: {
+  project: SavedProject;
+  summary: SummaryState;
+  onRenamed: (name: string) => void;
+  onRemove: () => void;
+}) {
+  const name = summary.status === 'ok' ? summary.summary.name : project.name;
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const startEdit = () => { setDraft(name); setError(null); setEditing(true); };
+  const save = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const next = draft.trim();
+    if (!next || next === name) { setEditing(false); return; }
+    setSaving(true);
+    try {
+      onRenamed(await renameProject(projectBase(project.id), next));
+      setEditing(false);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not rename the project.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const detail = summary.status === 'loading' ? 'Loading…'
+    : summary.status === 'error' ? 'Could not load details'
+      : `${summary.summary.objects} ${summary.summary.objects === 1 ? 'object' : 'objects'}`;
+
+  return (
+    <li className="home-project">
+      {editing ? (
+        <form className="home-rename" onSubmit={save}>
+          <input
+            autoFocus
+            value={draft}
+            maxLength={80}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape') setEditing(false); }}
+            aria-label="New project name"
+            disabled={saving}
+          />
+          <button type="submit" className="btn primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+          <button type="button" className="btn" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
+        </form>
+      ) : (
+        <a className="home-open" href={projectBase(project.id)}>
+          <span className="home-project-name">{name}</span>
+          <span className="home-project-meta">
+            {detail} · opened {timeAgo(project.openedAt)} · <span className="mono">{project.id}</span>
+          </span>
+        </a>
+      )}
+      {!editing && (
+        <div className="home-actions">
+          <button className="btn" onClick={startEdit} title="Rename"><Pencil size={13} /> Rename</button>
+          <button className="btn danger" onClick={onRemove} title="Remove from this browser's list (the project is not deleted)">
+            <Trash2 size={13} /> Remove from list
+          </button>
+        </div>
+      )}
+      {error && <p className="home-error" role="alert">{error}</p>}
+    </li>
+  );
+}
+
+function OpenShared() {
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const open = (e: FormEvent) => {
+    e.preventDefault();
+    const id = parseProjectRef(value);
+    if (!id) {
+      setError('That does not look like a VoiceCAD project link. Paste something like voicecad.vercel.app/s/abc123 or just abc123.');
+      return;
+    }
+    window.location.assign(projectBase(id));
+  };
+
+  return (
+    <section className="home-section">
+      <h2>Open a shared project</h2>
+      <form className="home-open-link" onSubmit={open}>
+        <input
+          value={value}
+          onChange={(e) => { setValue(e.target.value); setError(null); }}
+          placeholder="Paste a project link or id"
+          aria-label="Project link or id"
+        />
+        <button type="submit" className="btn"><Link2 size={14} /> Open</button>
+      </form>
+      {error && <p className="home-error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function ConnectInfo() {
+  return (
+    <section className="home-section">
+      <h2>Connect your tools</h2>
+      <div className="home-tools">
+        <div className="home-tool">
+          <div className="home-tool-icon"><Mic size={16} /></div>
+          <div>
+            <strong>VoiceOS</strong>
+            <p>Talk to your project. Say what you want — "add a 40 mm cube", "round the top edges" — and watch it appear for you to approve.</p>
+          </div>
+        </div>
+        <div className="home-tool">
+          <div className="home-tool-icon"><Wand2 size={16} /></div>
+          <div>
+            <strong>Blender</strong>
+            <p>Does the finishing work: materials, rounded edges, smoothing and exports, then sends the results back to your project.</p>
+          </div>
+        </div>
+      </div>
+      <p className="home-note">Each project has its own <strong>Connect</strong> button inside it — open a project and use it to link VoiceOS or Blender to that project.</p>
+    </section>
+  );
+}

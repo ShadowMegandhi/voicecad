@@ -39,6 +39,15 @@ export const api = {
   undo: () => post('/api/undo', { source: 'manual' }),
   redo: () => post('/api/redo', { source: 'manual' }),
   setPrecision: (precision: boolean) => post('/api/mode', { precision }),
+  /** Ask Blender to export the design; the job shows up in state.exports, then as a download. */
+  exportViaBlender: async (format: string) => {
+    const res = await fetch(apiUrl('/api/export/request'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ format }),
+    });
+    const data = await res.json().catch(() => null) as { ok?: boolean; message?: string } | null;
+    if (!data?.ok) window.dispatchEvent(new CustomEvent('voicecad-notice', { detail: data?.message ?? `Export failed (HTTP ${res.status}).` }));
+    return data;
+  },
 };
 
 export function useScene() {

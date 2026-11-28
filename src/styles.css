@@ -449,3 +449,8 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .copy-field code { flex: 1; min-width: 0; padding: 5px 7px; overflow-x: auto; white-space: nowrap; background: rgba(0, 0, 0, 0.3); border: 1px solid var(--line-strong); border-radius: 4px; font-family: var(--mono); font-size: 11px; }
 .copy-field .btn { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .error-text { color: var(--danger); }
+
+/* ---------- Export via Blender ---------- */
+.menu .menu-sep { padding: 6px 10px 2px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; border-top: 1px solid var(--line); margin-top: 4px; }
+.menu .export-job { padding: 4px 10px; font-size: var(--fs-sm); }
+.menu .export-job a { color: var(--accent); text-decoration: none; }

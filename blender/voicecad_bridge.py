@@ -24,6 +24,7 @@ bl_info = {
 
 import json
 import math
+import os
 import queue
 import threading
 import time
@@ -211,9 +212,164 @@ def set_color(obj, hex_color, override=None):
     obj.color = rgba
 
 
+# ---------------------------------------------------------------- finishes (materials, rounded edges, smoothing)
+
+# Principled BSDF presets. Colours are sRGB hex (as shown in VoiceCAD); they are converted to linear for Blender.
+MATERIAL_PRESETS = {
+    "plastic": {"color": "#d9dde3", "roughness": 0.45},
+    "metal": {"color": "#b8bec6", "roughness": 0.25, "metallic": 1.0},
+    "wood": {"color": "#a0703f", "roughness": 0.7, "grain": True},
+    "glass": {"color": "#cfe8f0", "roughness": 0.05, "transmission": 1.0},
+    "rubber": {"color": "#2b2d31", "roughness": 0.95},
+    "concrete": {"color": "#9a9a96", "roughness": 0.9, "bump": True},
+}
+PRESET_VERSION = 1  # bump to rebuild preset materials saved in older .blend files
+MAX_BEVEL_MODIFIER_MM = 1000.0
+MAX_SMOOTH_LEVEL = 3
+
+
+def srgb_to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def hex_to_linear(hex_color):
+    h = hex_color.lstrip("#")
+    return tuple(srgb_to_linear(int(h[i:i + 2], 16) / 255) for i in (0, 2, 4)) + (1.0,)
+
+
+def _socket(node, *names):
+    """An input socket by name, tolerating renames between Blender versions (e.g. Transmission Weight)."""
+    for n in names:
+        s = node.inputs.get(n)
+        if s is not None:
+            return s
+    return None
+
+
+def _set_input(node, value, *names):
+    s = _socket(node, *names)
+    if s is not None:
+        s.default_value = value
+    return s
+
+
+def _node_tree(mat):
+    if mat.node_tree is None or not getattr(mat, "use_nodes", True):
+        try:
+            mat.use_nodes = True  # deprecated (always on) in Blender 5
+        except (AttributeError, TypeError):
+            pass
+    return mat.node_tree
+
+
+def preset_material(name):
+    """The shared material datablock for a preset, e.g. "VoiceCAD Wood" (built once, then reused)."""
+    preset = MATERIAL_PRESETS[name]
+    title = "VoiceCAD %s" % name.capitalize()
+    mat = bpy.data.materials.get(title)
+    if mat is not None and mat.get("voicecad_preset") == PRESET_VERSION and mat.node_tree is not None:
+        return mat
+    mat = mat or bpy.data.materials.new(title)
+    color = hex_to_linear(preset["color"])
+    mat.diffuse_color = color  # solid-mode viewport colour
+    mat.roughness = preset["roughness"]
+    mat.metallic = preset.get("metallic", 0.0)
+    nt = _node_tree(mat)
+    if nt is None:
+        return mat
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (400, 0)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.name = "Principled BSDF"
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    _set_input(bsdf, color, "Base Color")
+    _set_input(bsdf, preset["roughness"], "Roughness")
+    _set_input(bsdf, preset.get("metallic", 0.0), "Metallic")
+    if "transmission" in preset:
+        _set_input(bsdf, preset["transmission"], "Transmission Weight", "Transmission")
+        _set_input(bsdf, 1.45, "IOR")
+    if preset.get("grain"):
+        # Procedural grain: wave bands between a darker and the base wood colour.
+        wave = nt.nodes.new("ShaderNodeTexWave")
+        wave.location = (-600, 200)
+        _set_input(wave, 4.0, "Scale")
+        _set_input(wave, 8.0, "Distortion")
+        _set_input(wave, 2.0, "Detail")
+        ramp = nt.nodes.new("ShaderNodeValToRGB")
+        ramp.location = (-350, 200)
+        ramp.color_ramp.elements[0].color = tuple(c * 0.55 for c in color[:3]) + (1.0,)
+        ramp.color_ramp.elements[1].color = color
+        nt.links.new(wave.outputs["Fac"], ramp.inputs["Fac"])
+        base = _socket(bsdf, "Base Color")
+        if base is not None:
+            nt.links.new(ramp.outputs["Color"], base)
+    if preset.get("bump"):
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.location = (-600, -250)
+        _set_input(noise, 30.0, "Scale")
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.location = (-350, -250)
+        _set_input(bump, 0.15, "Strength")
+        height = _socket(bump, "Height")
+        normal = _socket(bsdf, "Normal")
+        if height is not None and normal is not None:
+            nt.links.new(noise.outputs["Fac"], height)
+            nt.links.new(bump.outputs["Normal"], normal)
+    mat["voicecad_preset"] = PRESET_VERSION
+    return mat
+
+
+def assign_material(obj, mat):
+    if not obj.data.materials:
+        obj.data.materials.append(mat)
+    else:
+        obj.data.materials[0] = mat
+    obj.color = tuple(mat.diffuse_color)
+
+
+def finish_values(data):
+    """(bevel mm, smoothing level) from the payload, clamped to safe ranges; 0 means none."""
+    try:
+        bevel = float(data.get("bevel") or 0)
+    except (TypeError, ValueError):
+        bevel = 0.0
+    try:
+        smooth = int(data.get("smooth") or 0)
+    except (TypeError, ValueError):
+        smooth = 0
+    bevel = bevel if math.isfinite(bevel) and bevel > 0 else 0.0
+    return min(bevel, MAX_BEVEL_MODIFIER_MM), max(0, min(smooth, MAX_SMOOTH_LEVEL))
+
+
+def clear_finish(obj):
+    for mod in [m for m in obj.modifiers if m.name in ("VoiceCAD Bevel", "VoiceCAD Smooth")]:
+        obj.modifiers.remove(mod)
+
+
+def add_bevel(obj, bevel):
+    """Rounded edges. Added before the hole Booleans so the holes stay crisp."""
+    if bevel <= 0:
+        return
+    mod = obj.modifiers.new("VoiceCAD Bevel", "BEVEL")
+    mod.width = bevel
+    mod.segments = 3
+    mod.limit_method = "ANGLE"
+
+
+def add_smooth(obj, smooth):
+    """Subdivision smoothing, always the last modifier."""
+    if smooth <= 0:
+        return
+    mod = obj.modifiers.new("VoiceCAD Smooth", "SUBSURF")
+    mod.levels = smooth
+    mod.render_levels = smooth
+
+
 def sync_object(col, existing, data, preview=False):
     oid = (PREVIEW_ID + data["id"]) if preview else data["id"]
-    signature = json.dumps([data["shape"], data["dimensions"], data.get("holes", [])], sort_keys=True)
+    bevel, smooth = finish_values(data)
+    signature = json.dumps([data["shape"], data["dimensions"], data.get("holes", []), bevel, smooth], sort_keys=True)
     obj = existing.get(oid)
     if obj is None:
         obj = bpy.data.objects.new(data["name"], bpy.data.meshes.new(data["name"]))
@@ -222,7 +378,10 @@ def sync_object(col, existing, data, preview=False):
     if obj.get("voicecad_sig") != signature:
         build_mesh(obj.data, data)
         clear_holes(obj)
+        clear_finish(obj)
+        add_bevel(obj, bevel)  # order: bevel, hole Booleans, smoothing
         add_holes(col, obj, data)
+        add_smooth(obj, smooth)
         obj["voicecad_sig"] = signature
     name = ("PREVIEW (not applied): " + data["name"]) if preview else data["name"]
     if obj.name != name:
@@ -237,8 +396,12 @@ def sync_object(col, existing, data, preview=False):
         obj.hide_render = True
         obj.hide_select = True
         set_color(obj, data["color"], CYAN)
+    elif data.get("pendingDelete"):
+        set_color(obj, data["color"], RED)
+    elif data.get("material") in MATERIAL_PRESETS:
+        assign_material(obj, preset_material(data["material"]))
     else:
-        set_color(obj, data["color"], RED if data.get("pendingDelete") else None)
+        set_color(obj, data["color"])
     return obj
 
 
@@ -338,6 +501,293 @@ def _poll_loop():
             time.sleep(1.0)
 
 
+# ---------------------------------------------------------------- results sent back: finished meshes, exports
+#
+# Blender computes (main thread, inside the timer) and the worker thread uploads, so the UI never waits on
+# the network. Only two fixed endpoints are used, with JSON bodies built here.
+
+MAX_UPLOAD_TRIANGLES = 150000  # keep in step with MAX_MESH_TRIANGLES in shared/finish.ts
+MAX_EXPORT_FILE_BYTES = 3000000  # keep in step with MAX_EXPORT_BYTES in shared/finish.ts
+EXPORT_FORMATS = ("glb", "fbx", "obj")
+TOOLS_LINE = "Blender tools: materials, rounded edges, smoothing, export"
+
+
+class Results:
+    outbox = queue.Queue()  # batches of upload tasks for the worker
+    worker = None
+    lock = threading.Lock()
+    uploaded = set()  # (object id, mesh key) the backend accepted
+    queued = set()  # (object id, mesh key) waiting in the outbox
+    exports_handled = set()  # export job ids already exported (or failed) here
+    last = ""  # last result, shown in the panel
+
+
+def post_json(path, body, timeout=30.0):
+    """POST a JSON body to the backend and return its JSON reply (error replies included)."""
+    req = urllib.request.Request(
+        Link.url.rstrip("/") + path,
+        data=json.dumps(body, separators=(",", ":")).encode("utf-8"),
+        headers={"Content-Type": "application/json", "X-Blender-Version": bpy.app.version_string},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            return json.loads(res.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            return json.loads(exc.read().decode("utf-8"))
+        except ValueError:
+            return {"ok": False, "message": "HTTP %d" % exc.code}
+
+
+def _clean(x):
+    v = round(x, 3)
+    return 0.0 if v == 0 else v  # no "-0.0"
+
+
+def mesh_payload(obj, depsgraph):
+    """The evaluated mesh (bevel, hole Booleans, smoothing applied) in the object's local VoiceCAD frame.
+
+    Returns (positions, indices) or raises ValueError when it is too large to upload.
+    """
+    ev = obj.evaluated_get(depsgraph)
+    mesh = ev.to_mesh()
+    try:
+        mesh.calc_loop_triangles()
+        tri_count = len(mesh.loop_triangles)
+        if tri_count > MAX_UPLOAD_TRIANGLES:
+            raise ValueError("%s has %d triangles (limit %d)" % (obj.name, tri_count, MAX_UPLOAD_TRIANGLES))
+        co = [0.0] * (3 * len(mesh.vertices))
+        mesh.vertices.foreach_get("co", co)
+        indices = [0] * (3 * tri_count)
+        mesh.loop_triangles.foreach_get("vertices", indices)
+    finally:
+        ev.to_mesh_clear()
+    # Inverse of to_blender(): Blender local (x, y, z) is VoiceCAD local (x, z, -y). A proper rotation, so the
+    # triangle winding (outward normals) is unchanged.
+    positions = []
+    for i in range(0, len(co), 3):
+        positions += (_clean(co[i]), _clean(co[i + 2]), _clean(-co[i + 1]))
+    return positions, indices
+
+
+def collect_mesh_uploads(payload, scene=None):
+    """Main thread: evaluate every committed object the backend wants a finished mesh for. Returns tasks."""
+    scene = scene or bpy.context.scene
+    col = bpy.data.collections.get(COLLECTION)
+    if col is None:
+        return []
+    objs = {o["voicecad_id"]: o for o in col.objects if "voicecad_id" in o}
+    wanted = []
+    for data in payload.get("objects", []):
+        key = data.get("meshKey")
+        pair = (data.get("id"), key)
+        if not data.get("wantMesh") or not isinstance(key, str) or pair in Results.uploaded or pair in Results.queued:
+            continue
+        obj = objs.get(data["id"])  # committed objects only: previews carry PREVIEW_ID, cutters no voicecad_id
+        if obj is not None:
+            wanted.append((obj, pair))
+    if not wanted:
+        return []
+    view_layer = bpy.context.view_layer or scene.view_layers[0]  # a timer may have no window context
+    depsgraph = view_layer.depsgraph
+    depsgraph.update()
+    tasks = []
+    for obj, (oid, key) in wanted:
+        try:
+            positions, indices = mesh_payload(obj, depsgraph)
+        except ValueError as exc:
+            Results.last = "Mesh not sent: %s" % exc
+            Link.status = Results.last
+            Results.uploaded.add((oid, key))  # don't retry the same oversized mesh on every poll
+            continue
+        tasks.append(("mesh", (oid, key), {"id": oid, "key": key, "positions": positions, "indices": indices}))
+    return tasks
+
+
+def _selection_state(view_layer):
+    return [o for o in view_layer.objects if o.select_get(view_layer=view_layer)], view_layer.objects.active
+
+
+def _restore_selection(view_layer, state):
+    selected, active = state
+    for o in view_layer.objects:
+        o.select_set(False, view_layer=view_layer)
+    for o in selected:
+        try:
+            o.select_set(True, view_layer=view_layer)
+        except (ReferenceError, RuntimeError):
+            pass
+    try:
+        view_layer.objects.active = active
+    except (ReferenceError, RuntimeError):
+        pass
+
+
+def _operator_override():
+    """Context for running export operators from a timer: a window/3D view when the UI exists, none in -b mode."""
+    wm = bpy.context.window_manager
+    win = bpy.context.window or (wm.windows[0] if wm is not None and len(wm.windows) else None)
+    if win is None or not hasattr(bpy.context, "temp_override"):
+        return None
+    kw = {"window": win, "screen": win.screen}
+    area = next((a for a in win.screen.areas if a.type == "VIEW_3D"), None)
+    if area is not None:
+        kw["area"] = area
+        region = next((r for r in area.regions if r.type == "WINDOW"), None)
+        if region is not None:
+            kw["region"] = region
+    return kw
+
+
+def _run_export_operator(fmt, path, parts=()):
+    if fmt == "glb":
+        # glTF is always in metres and the exporter ignores the scene's millimetre unit scale, so shrink the
+        # exported parts 1000x for the export only (hole cutters are children and follow), then restore them.
+        saved = [(o, o.location.copy(), o.scale.copy()) for o in parts if o.parent is None]
+        try:
+            for o, loc, scl in saved:
+                o.location = loc * 0.001
+                o.scale = scl * 0.001
+            bpy.context.view_layer.update()
+            bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_apply=True)
+        finally:
+            for o, loc, scl in saved:
+                o.location = loc
+                o.scale = scl
+            bpy.context.view_layer.update()
+    elif fmt == "fbx":
+        bpy.ops.export_scene.fbx(filepath=path, use_selection=True, use_mesh_modifiers=True)
+    else:
+        bpy.ops.wm.obj_export(filepath=path, export_selected_objects=True, apply_modifiers=True)
+
+
+def export_file(fmt, scene=None):
+    """Main thread: export the committed VoiceCAD objects (no previews, no hole cutters). Returns the upload body."""
+    import base64
+    import shutil
+    import tempfile
+
+    if fmt not in EXPORT_FORMATS:
+        return {"error": "Unknown format %r" % fmt}
+    scene = scene or bpy.context.scene
+    view_layer = bpy.context.view_layer or scene.view_layers[0]
+    col = bpy.data.collections.get(COLLECTION)
+    parts = [o for o in (col.objects if col else []) if "voicecad_id" in o and not o["voicecad_id"].startswith(PREVIEW_ID)]
+    if not parts:
+        return {"error": "Blender has no VoiceCAD objects to export"}
+    state = _selection_state(view_layer)
+    folder = tempfile.mkdtemp(prefix="voicecad-export-")
+    try:
+        for o in view_layer.objects:
+            o.select_set(False, view_layer=view_layer)
+        for o in parts:
+            o.select_set(True, view_layer=view_layer)
+        view_layer.objects.active = parts[0]
+        path = os.path.join(folder, "voicecad." + fmt)
+        override = _operator_override()
+        if override:
+            with bpy.context.temp_override(**override):
+                _run_export_operator(fmt, path, parts)
+        else:
+            _run_export_operator(fmt, path, parts)
+        size = os.path.getsize(path)
+        if size > MAX_EXPORT_FILE_BYTES:
+            return {"error": "The %s file is %.1f MB; the limit is %.1f MB" % (fmt.upper(), size / 1e6, MAX_EXPORT_FILE_BYTES / 1e6)}
+        with open(path, "rb") as fh:
+            return {"data": base64.b64encode(fh.read()).decode("ascii")}
+    except Exception as exc:  # operator failures become a readable reason for the website
+        return {"error": ("%s export failed: %s" % (fmt.upper(), exc))[:200]}
+    finally:
+        _restore_selection(view_layer, state)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def collect_exports(payload):
+    """Main thread: run each waiting export job not handled yet. Returns upload tasks."""
+    tasks = []
+    for job in payload.get("exports", []) or []:
+        jid = str(job.get("id", ""))
+        if not jid or job.get("status", "waiting") != "waiting" or jid in Results.exports_handled:
+            continue
+        Results.exports_handled.add(jid)
+        fmt = str(job.get("format", ""))
+        tasks.append(("export", (jid, fmt), export_file(fmt)))
+    return tasks
+
+
+def run_tasks(tasks):
+    """Upload a batch (worker thread, or inline in tests). Returns a short summary of what happened."""
+    meshes, exported, problems = 0, [], []
+    for kind, ident, body in tasks:
+        try:
+            if kind == "mesh":
+                reply = post_json("/api/blender/mesh", body)
+                with Results.lock:
+                    Results.queued.discard(ident)
+                    if reply.get("ok"):
+                        Results.uploaded.add(ident)
+                        meshes += 1
+                    elif not reply.get("stale"):
+                        problems.append("mesh for %s refused (%s)" % (ident[0], reply.get("message", "no reason")))
+            else:
+                jid, fmt = ident
+                reply = post_json("/api/blender/export/%s" % urllib.parse.quote(jid, safe=""), body)
+                if "error" in body:
+                    problems.append(body["error"])
+                elif reply.get("ok"):
+                    exported.append(fmt.upper())
+                else:
+                    problems.append("%s upload refused (%s)" % (fmt.upper(), reply.get("message", "no reason")))
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            with Results.lock:
+                if kind == "mesh":
+                    Results.queued.discard(ident)
+                else:
+                    Results.exports_handled.discard(ident[0])
+            Link.key = ""  # re-fetch the scene so the task is retried
+            problems.append("upload failed (%s)" % exc)
+    parts = []
+    if meshes:
+        parts.append("Uploaded %d finished mesh%s" % (meshes, "" if meshes == 1 else "es"))
+    if exported:
+        parts.append("Exported " + ", ".join(exported))
+    parts += problems
+    if parts:
+        Results.last = "; ".join(parts)
+    return Results.last
+
+
+def _worker_loop():
+    while True:
+        tasks = Results.outbox.get()
+        if tasks is None:
+            return
+        try:
+            run_tasks(tasks)
+        except Exception as exc:  # never let the worker die
+            Results.last = "Upload error: %s" % exc
+
+
+def process_results(payload, inline=False):
+    """Main thread, after apply_scene: compute finished meshes and exports, then hand them to the worker.
+
+    With inline=True (headless tests) the uploads run right here and the summary is returned.
+    """
+    tasks = collect_mesh_uploads(payload) + collect_exports(payload)
+    if not tasks:
+        return ""
+    with Results.lock:
+        Results.queued.update(ident for kind, ident, _ in tasks if kind == "mesh")
+    if inline:
+        return run_tasks(tasks)
+    if Results.worker is None or not Results.worker.is_alive():
+        Results.worker = threading.Thread(target=_worker_loop, name="voicecad-uploads", daemon=True)
+        Results.worker.start()
+    Results.outbox.put(tasks)
+    return ""
+
+
 def _apply_timer():
     if not Link.running:
         return None
@@ -351,6 +801,11 @@ def _apply_timer():
             Link.status = "Connected — in sync (revision %d)" % payload["revision"]
         except Exception as exc:  # keep the link alive and show the problem in the panel
             Link.status = "Sync error: %s" % exc
+        else:
+            try:
+                process_results(payload)
+            except Exception as exc:
+                Results.last = "Blender tools error: %s" % exc
         for window in bpy.context.window_manager.windows:
             for area in window.screen.areas:
                 if area.type == "VIEW_3D":
@@ -364,6 +819,11 @@ def start(url):
     Link.key = ""
     Link.applied_revision = None
     Link.status = "Connecting…"
+    with Results.lock:  # a new backend (or restarted one) starts with nothing uploaded
+        Results.uploaded.clear()
+        Results.queued.clear()
+        Results.exports_handled.clear()
+    Results.last = ""
     Link.running = True
     Link.thread = threading.Thread(target=_poll_loop, name="voicecad-bridge", daemon=True)
     Link.thread.start()
@@ -421,6 +881,10 @@ class VOICECAD_PT_panel(bpy.types.Panel):
             layout.operator("voicecad.connect", icon="LINKED")
         layout.label(text=Link.status)
         layout.label(text="Cyan wireframe = proposed, not applied")
+        layout.separator()
+        layout.label(text=TOOLS_LINE, icon="MODIFIER")
+        if Results.last:
+            layout.label(text=Results.last)
 
 
 CLASSES = (VOICECAD_OT_connect, VOICECAD_OT_disconnect, VOICECAD_PT_panel)

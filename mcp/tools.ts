@@ -194,6 +194,43 @@ server.registerTool('set_color', {
   inputSchema: z.strictObject({ target, color: z.string().min(1), spoken_request: spoken }),
 }, ({ spoken_request, ...rest }) => run('set_color', { type: 'color', ...rest }, spoken_request));
 
+server.registerTool('set_material', {
+  description: 'Give an object a real surface material: plastic, metal, wood, glass, rubber or concrete. '
+    + 'Blender applies a real material and the website shows a matching look. Applied immediately; can be undone.',
+  inputSchema: z.strictObject({
+    target,
+    material: z.enum(['plastic', 'metal', 'wood', 'glass', 'rubber', 'concrete']),
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('set_material', { type: 'material', ...rest }, spoken_request));
+
+server.registerTool('round_edges_and_smooth', {
+  description: 'Round an object\'s edges (bevel, a width in mm) and/or smooth it (Blender subdivision level 1–3; 0 removes it). '
+    + 'Blender builds the result and sends the finished shape back to the website. Pass only what the user asked for. '
+    + 'Use bevel 0 to make edges sharp again. Creates a preview that needs confirmation.',
+  inputSchema: z.strictObject({
+    target,
+    bevel: len('Edge rounding width, e.g. 3 (mm by default). 0 = sharp edges.'),
+    smooth: z.number().int().min(0).max(3).optional().describe('Smoothing level 0–3. Only if the user asked for smoothing.'),
+    unit,
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('round_edges_and_smooth', { type: 'finish', ...rest }, spoken_request));
+
+server.registerTool('export_file', {
+  description: 'Have Blender export the whole design as a GLB, FBX or OBJ file. It appears under Export on the website to download. Needs Blender connected.',
+  inputSchema: z.strictObject({ format: z.enum(['glb', 'fbx', 'obj']) }),
+}, async ({ format }) => {
+  try {
+    const r = (await call('export_file', 'POST', '/api/export/request', { format })) as { ok: boolean; message?: string };
+    return r.ok
+      ? text(`Blender is exporting a ${format.toUpperCase()} file. It will appear under Export on the website in a few seconds.`)
+      : text(`Not exported: ${r.message ?? 'unknown error'}`, true);
+  } catch (e) {
+    return text((e as Error).message, true);
+  }
+});
+
 server.registerTool('delete_object', {
   description: 'Propose deleting an object, or a whole design by its name (e.g. "desk"). It is only highlighted in red; it is removed after the user confirms.',
   inputSchema: z.strictObject({ target, spoken_request: spoken }),

@@ -9,7 +9,8 @@ import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import { makeGeometry } from '../shared/stl';
 import type { CadObject, SceneState } from '../shared/types';
 import { fmt } from '../shared/units';
-import { api } from './api';
+import { MATERIAL_LOOK, needsBlenderMesh } from '../shared/finish';
+import { API_BASE, api, apiUrl } from './api';
 
 const DEG = Math.PI / 180;
 // Cyan is reserved for PROPOSED geometry; committed selection is silver.
@@ -85,8 +86,42 @@ function Placed({ o, children }: { o: CadObject; children: React.ReactNode }) {
   );
 }
 
-function Solid({ o, selected, deleting, inert }: { o: CadObject; selected: boolean; deleting: boolean; inert?: boolean }) {
-  const geometry = useGeometry(o);
+/**
+ * The finished mesh Blender built for this object (rounded edges / smoothing), fetched once per
+ * object+mesh key. Null until it arrives, or when Blender has not built one for the current shape.
+ */
+const blenderMeshCache = new Map<string, Promise<THREE.BufferGeometry | null>>();
+function useBlenderMesh(o: CadObject, key: string | undefined) {
+  const [geometry, setGeometry] = useState<THREE.BufferGeometry | null>(null);
+  useEffect(() => {
+    if (!key || !needsBlenderMesh(o)) { setGeometry(null); return; }
+    const cacheKey = `${API_BASE}|${o.id}|${key}`;
+    if (!blenderMeshCache.has(cacheKey)) {
+      blenderMeshCache.set(cacheKey, fetch(apiUrl(`/api/blender/mesh/${o.id}`))
+        .then((r) => (r.ok ? r.json() : null))
+        .then((m: { positions: number[]; indices: number[] } | null) => {
+          if (!m) { blenderMeshCache.delete(cacheKey); return null; }
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(m.positions, 3));
+          g.setIndex(m.indices);
+          g.computeVertexNormals();
+          g.computeBoundingSphere();
+          return g;
+        })
+        .catch(() => { blenderMeshCache.delete(cacheKey); return null; }));
+    }
+    let live = true;
+    void blenderMeshCache.get(cacheKey)!.then((g) => { if (live) setGeometry(g); });
+    return () => { live = false; };
+  }, [o.id, key, o.bevel, o.smooth]); // eslint-disable-line react-hooks/exhaustive-deps
+  return geometry;
+}
+
+function Solid({ o, selected, deleting, inert, blenderKey }: { o: CadObject; selected: boolean; deleting: boolean; inert?: boolean; blenderKey?: string }) {
+  const own = useGeometry(o);
+  const fromBlender = useBlenderMesh(o, blenderKey);
+  const geometry = fromBlender ?? own;
+  const look = o.material ? MATERIAL_LOOK[o.material] : null;
   return (
     <Placed o={o}>
       <mesh
@@ -100,15 +135,17 @@ function Solid({ o, selected, deleting, inert }: { o: CadObject; selected: boole
         }}
       >
         <meshStandardMaterial
-          color={deleting ? RED : o.color}
+          color={deleting ? RED : look?.color ?? o.color}
           emissive={deleting ? RED : '#000000'}
           emissiveIntensity={deleting ? 0.45 : 0}
-          roughness={0.48}
-          metalness={0.22}
-          transparent={deleting}
-          opacity={deleting ? 0.8 : 1}
+          roughness={look?.roughness ?? 0.48}
+          metalness={look?.metalness ?? 0.22}
+          transparent={deleting || look?.opacity !== undefined}
+          opacity={deleting ? 0.8 : look?.opacity ?? 1}
+          depthWrite={look?.opacity === undefined}
         />
-        {o.shape !== 'monkey' && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#15181c'} />}
+        {o.shape !== 'monkey' && !fromBlender && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#15181c'} />}
+        {fromBlender && (o.bevel ?? 0) > 0 && !o.smooth && <Edges threshold={35} color={deleting ? '#ffe4e6' : '#15181c'} />}
         {(selected || deleting) && (
           <Outlines thickness={1.1} color={deleting ? RED : SILVER} />
         )}
@@ -327,6 +364,7 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
           o={o}
           selected={o.id === selectedId}
           deleting={deleting.has(o.id)}
+          blenderKey={state.blenderMeshes?.[o.id]}
         />
       ))}
       {ghosts.map((g) => <Ghost key={g.id} o={g} />)}

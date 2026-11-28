@@ -238,6 +238,10 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     return cmd({ type: 'scale', target: clean(m[1]), [key]: Number(m[2]), unit: m[3] });
   }
 
+  // Must come before "remove <object>" so it is not read as deleting an object.
+  if ((m = /^(?:remove|turn off)\s+(?:the\s+)?(?:smoothing|rounded edges|edge rounding)\s+(?:from|on)\s+(.+)$/.exec(s))) {
+    return cmd(/smoothing/.test(m[0]) ? { type: 'finish', target: clean(m[1]), smooth: 0 } : { type: 'finish', target: clean(m[1]), bevel: 0 });
+  }
   if ((m = /^(?:delete|remove|erase)\s+(.+)$/.exec(s))) return cmd({ type: 'delete', target: clean(m[1]) });
   if ((m = /^select\s+(.+)$/.exec(s))) return cmd({ type: 'select', target: clean(m[1]) });
   if (/^(deselect|clear selection|select nothing)$/.test(s)) return cmd({ type: 'select', target: null });
@@ -245,6 +249,24 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
     return cmd({ type: 'duplicate', target: clean(m[1]), name: m[2] && clean(m[2]) });
   }
   if ((m = /^rename\s+(.+?)\s+to\s+(.+)$/.exec(s))) return cmd({ type: 'rename', target: clean(m[1]), name: clean(m[2]) });
+
+  // Blender finishes — make the desk top wood / use metal for the legs / round the edges of the plate 3 mm / smooth the knob
+  const MAT = '(plastic|metal|metallic|wood|wooden|glass|rubber|concrete)';
+  const matName = (w: string) => (w === 'wooden' ? 'wood' : w === 'metallic' ? 'metal' : w);
+  if ((m = new RegExp(`^(?:make|set|change|turn)\\s+(.+?)\\s+(?:material\\s+)?(?:to\\s+|into\\s+)?(?:made of\\s+|out of\\s+)?${MAT}$`).exec(s))) {
+    return cmd({ type: 'material', target: clean(m[1]), material: matName(m[2]) });
+  }
+  if ((m = new RegExp(`^use\\s+${MAT}\\s+(?:for|on)\\s+(.+)$`).exec(s))) return cmd({ type: 'material', target: clean(m[2]), material: matName(m[1]) });
+  const unitOf = (u?: string) => (!u ? 'mm' : u.startsWith('c') ? 'cm' : u.startsWith('in') ? 'in' : 'mm');
+  const LEN = '(\\d+(?:\\.\\d+)?)\\s*(mm|millimet(?:re|er)s?|cm|centimet(?:re|er)s?|in|inch(?:es)?)?';
+  if ((m = new RegExp(`^(?:round|bevel|fillet)\\s+(?:the\\s+)?edges?\\s+(?:of|on)\\s+(.+?)\\s+(?:by\\s+|to\\s+)?${LEN}$`).exec(s))
+    || (m = new RegExp(`^(?:round|bevel|fillet)\\s+(.+?)(?:'s|s')?\\s+edges?\\s+(?:by\\s+|to\\s+)?${LEN}$`).exec(s))) {
+    return cmd({ type: 'finish', target: clean(m[1]), bevel: Number(m[2]), unit: unitOf(m[3]) });
+  }
+  if ((m = /^make\s+(?:the\s+)?edges\s+(?:of|on)\s+(.+?)\s+sharp(?:\s+again)?$/.exec(s))) return cmd({ type: 'finish', target: clean(m[1]), bevel: 0 });
+  if ((m = /^smooth\s+(?:out\s+)?(.+?)(?:\s+(?:to\s+|at\s+)?level\s+([0-3]))?$/.exec(s))) {
+    return cmd({ type: 'finish', target: clean(m[1]), smooth: m[2] ? Number(m[2]) : 2 });
+  }
 
   // colour base plate red / make the base plate blue / set base plate colour to #ff0000
   const COLOR = `(#[0-9a-f]{3,6}|${Object.keys(NAMED_COLORS).join('|')})`;

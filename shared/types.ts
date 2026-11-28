@@ -39,6 +39,33 @@ export interface CadObject {
   holes: Hole[];
   /** Name of the multi-part design this object belongs to (e.g. "desk"), if any. */
   group?: string;
+  /** Surface material (Blender applies a real material; the web shows a matching look). */
+  material?: MaterialName;
+  /** Rounded edges: bevel width in mm, built by Blender's Bevel modifier. 0 / missing = sharp. */
+  bevel?: number;
+  /** Smoothing: Blender Subdivision Surface levels 0–3. 0 / missing = off. */
+  smooth?: number;
+}
+
+/** Materials VoiceCAD offers. Each maps to a Blender Principled BSDF preset and a web look. */
+export const MATERIALS = ['plastic', 'metal', 'wood', 'glass', 'rubber', 'concrete'] as const;
+export type MaterialName = (typeof MATERIALS)[number];
+export const MAX_BEVEL_MM = 50;
+export const MAX_SMOOTH = 3;
+
+/** File formats Blender exports for the user ("Export → … via Blender"). */
+export const BLENDER_EXPORT_FORMATS = ['glb', 'fbx', 'obj'] as const;
+export type BlenderExportFormat = (typeof BLENDER_EXPORT_FORMATS)[number];
+
+export interface ExportJob {
+  id: string;
+  format: BlenderExportFormat;
+  status: 'waiting' | 'ready' | 'failed';
+  requestedAt: number;
+  /** Failure reason, or a short note. */
+  message?: string;
+  /** File size in bytes once ready. */
+  size?: number;
 }
 
 export type OperationKind = 'create' | 'modify' | 'move' | 'rotate' | 'delete' | 'reset';
@@ -119,6 +146,12 @@ export interface SceneState {
   blender: BlenderStatus;
   /** Optional Claude-powered designer. `enabled` is true only when an API key is configured. */
   ai: { enabled: boolean; model: string | null; busy: boolean };
+  /** Project name shown on the home page and in the header. */
+  projectName: string;
+  /** Object id → mesh key, for objects whose finished mesh Blender has computed and uploaded. */
+  blenderMeshes: Record<string, string>;
+  /** Recent "export via Blender" jobs, newest last. */
+  exports: ExportJob[];
 }
 
 /** Structured commands — the single validated pipeline for voice, text and manual input. */
@@ -163,6 +196,10 @@ export type Command =
   | { type: 'path'; name?: string; points: { x: number; z: number }[]; width?: number; height?: number; closed?: boolean; unit?: string }
   | { type: 'reset' }
   | { type: 'color'; target?: string; color: string }
+  /** Surface material; applied immediately (undoable), like colour. */
+  | { type: 'material'; target?: string; material: string }
+  /** Rounded edges and/or smoothing. Changes the shape, so it is proposed and needs confirmation. */
+  | { type: 'finish'; target?: string; bevel?: number; smooth?: number; unit?: string }
   | { type: 'rename'; target?: string; name: string }
   | { type: 'select'; target: string | null };
 

@@ -6,7 +6,8 @@ import { DIM_KEYS, surfaceArea, volume } from '../shared/geometry';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
 import type { CadObject, Change, Command, CommandSource, HistoryEntry, SceneState, Shape } from '../shared/types';
 import { SHAPE_DEFS } from '../shared/shapes';
-import { SHAPES } from '../shared/types';
+import { MATERIALS, SHAPES } from '../shared/types';
+import { MATERIAL_LOOK, needsBlenderMesh } from '../shared/finish';
 import { fmt } from '../shared/units';
 import { api } from './api';
 
@@ -286,12 +287,14 @@ export function Inspector({ state }: { state: SceneState }) {
   return (
     <section className="panel grow inspector">
       <h2>Inspector</h2>
-      {!o ? <p className="empty">Select an object in the viewport or the object list to inspect and edit it.</p> : <ObjectSpecs o={o} pending={state.pending} rev={state.revision} />}
+      {!o ? <p className="empty">Select an object in the viewport or the object list to inspect and edit it.</p> : <ObjectSpecs o={o} pending={state.pending} rev={state.revision} blenderConnected={state.blender.connected} hasBlenderMesh={Boolean(state.blenderMeshes?.[o.id])} />}
     </section>
   );
 }
 
-function ObjectSpecs({ o, pending, rev }: { o: CadObject; pending: SceneState['pending']; rev: number }) {
+function ObjectSpecs({ o, pending, rev, blenderConnected, hasBlenderMesh }: {
+  o: CadObject; pending: SceneState['pending']; rev: number; blenderConnected: boolean; hasBlenderMesh: boolean;
+}) {
   const [name, setName] = useState(o.name);
   useEffect(() => setName(o.name), [o.name]);
   const send = (command: Command) => api.command(command);
@@ -379,7 +382,34 @@ function ObjectSpecs({ o, pending, rev }: { o: CadObject; pending: SceneState['p
           />
           <span className="mono">{o.color}</span>
         </dd>
+        <dt>Material</dt>
+        <dd>
+          <select
+            value={o.material ?? ''}
+            onChange={(e) => e.target.value && void send({ type: 'material', target: o.id, material: e.target.value })}
+            title="Blender applies a real material; the website shows a matching look"
+          >
+            {!o.material && <option value="">None (colour)</option>}
+            {MATERIALS.map((m) => <option key={m} value={m}>{MATERIAL_LOOK[m].label}</option>)}
+          </select>
+        </dd>
+        <dt>Smooth</dt>
+        <dd>
+          <select value={o.smooth ?? 0} onChange={(e) => void send({ type: 'finish', target: o.id, smooth: Number(e.target.value) })} title="Built by Blender (Subdivision Surface)">
+            <option value={0}>Off</option><option value={1}>Level 1</option><option value={2}>Level 2</option><option value={3}>Level 3</option>
+          </select>
+        </dd>
       </dl>
+      <div className="nums">
+        <Num label="Round edges" value={o.bevel ?? 0} suffix="mm" rev={rev} onCommit={(val) => send({ type: 'finish', target: o.id, bevel: val })} />
+      </div>
+      {needsBlenderMesh(o) && !hasBlenderMesh && (
+        <p className="muted note">
+          {blenderConnected
+            ? 'Blender is building the finished shape…'
+            : 'Rounded edges and smoothing are built by Blender. Connect Blender to see the finished shape; until then you see the base shape.'}
+        </p>
+      )}
 
       {canDrill && (
         <>
