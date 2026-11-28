@@ -106,11 +106,11 @@ server.registerTool('voicecad_status', {
 
 server.registerTool('create_shape', {
   description:
-    'Propose a new box, cylinder or sphere with exact dimensions. Box needs width (X), height (Y, vertical) and depth (Z). '
-    + 'Cylinder needs diameter or radius, plus height. Sphere needs diameter or radius. Only pass dimensions the user stated; '
+    'Propose a new box, cylinder, sphere or monkey with exact dimensions. Box needs width (X), height (Y, vertical) and depth (Z). '
+    + 'Cylinder needs diameter or radius, plus height. Sphere needs diameter or radius. Monkey (Blender\'s Suzanne head) needs height. Only pass dimensions the user stated; '
     + 'missing ones are rejected, never guessed. The shape rests on the ground unless a position is given. Creates a pending preview that needs confirmation.',
   inputSchema: z.strictObject({
-    shape: z.enum(['box', 'cylinder', 'sphere']),
+    shape: z.enum(['box', 'cylinder', 'sphere', 'monkey']),
     name: z.string().min(1).max(60).optional().describe('Unique object name, e.g. "base plate".'),
     width: len('Box width along X.'),
     height: len('Box or cylinder height along Y (vertical). "tall"/"thick" mean height.'),
@@ -228,6 +228,28 @@ server.registerTool('place_on_top', {
     spoken_request: spoken,
   }),
 }, ({ spoken_request, ...rest }) => run('place_on_top', { type: 'place_on_top', ...rest }, spoken_request));
+
+server.registerTool('add_hole', {
+  description:
+    'Propose drilling a round hole straight through a box or cylinder ("make a hole in it", "drill a 10 mm hole"). '
+    + 'Needs the hole diameter (or radius) — never guess it. The hole is centred unless offsets are given. Needs confirmation.',
+  inputSchema: z.strictObject({
+    target,
+    diameter: len('Hole diameter.'),
+    radius: len('Hole radius (alternative to diameter).'),
+    axis: z.enum(['x', 'y', 'z']).optional().describe('Direction the hole runs along. Default y = vertical, top to bottom.'),
+    x: len('Offset of the hole from the object centre along X.'),
+    y: len('Offset from the object centre along Y (only for holes along X or Z).'),
+    z: len('Offset of the hole from the object centre along Z.'),
+    unit,
+    spoken_request: spoken,
+  }),
+}, ({ spoken_request, ...rest }) => run('add_hole', { type: 'hole', ...rest }, spoken_request));
+
+server.registerTool('remove_holes', {
+  description: 'Propose removing all holes from an object, making it solid again. Needs confirmation.',
+  inputSchema: z.strictObject({ target, spoken_request: spoken }),
+}, ({ spoken_request, ...rest }) => run('remove_holes', { type: 'remove_holes', ...rest }, spoken_request));
 
 server.registerTool('duplicate_object', {
   description: 'Propose a copy of an object, placed beside the original. Needs confirmation.',

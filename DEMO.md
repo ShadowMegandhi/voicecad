@@ -22,6 +22,20 @@ Each line can be **spoken to VoiceOS** or **typed in the text bar** (typed input
 | 12 | "Undo." | Width returns to 80 mm. |
 | 13 | Click **Export → Project JSON** (and **STL mesh**). | Files download; they contain committed geometry only. |
 
+## Blender, holes and the monkey
+
+With Blender connected (README → Connect Blender), put Blender and VoiceCAD side by side. Everything from
+the table above appears in Blender as you confirm it. Then:
+
+| Say | What you should see |
+| --- | --- |
+| "Drill a 10 millimetre hole through the base plate." | VoiceCAD: cyan rod through the plate + volume before/after. Blender: cyan wireframe preview. |
+| "Confirm." | Hole appears in both. In Blender the plate has a *VoiceCAD Hole 1* Boolean modifier. |
+| "Drill a 60 millimetre hole through the base plate." | Rejected: *The hole does not fit inside the face.* Nothing changes anywhere. |
+| "Create a monkey named Suzanne, 40 millimetres tall." → "Confirm." | Suzanne in both apps. |
+| "Place Suzanne on top of the base plate." → "Confirm." | Suzanne sits centred on the plate. |
+| "Create a monkey." | Rejected: *Please specify the height.* (no guessed sizes) |
+
 Extras that show the guard: "Delete the mounting boss." (turns red, nothing removed until confirmed) ·
 "Cancel." · "Redo." · "Rotate the base plate 45 degrees about Y."
 
@@ -32,6 +46,12 @@ Extras that show the guard: "Delete the mounting boss." (turns red, nothing remo
   backend → SSE stream.
 - The typed path was also run in a real browser (headless Chromium) against the live app, checking the ghost
   preview, rejection pop-up, delete highlight and viewport picking.
+- Holes, the monkey and the Blender mirror: `tests/features.test.ts`, plus `scripts/verify-blender-bridge.py`,
+  which ran the add-on in real Blender 5.3 (headless) against the live backend — sizes, positions, rotations
+  and volumes of what Blender built match the web geometry and the exact formulas; preview, pending-delete
+  and undo are mirrored.
+- **Not verified by us:** the add-on's panel/button inside the interactive Blender window (only its sync
+  logic, polling thread and timer function were run headlessly).
 - **Not verified by us:** the speech step inside the VoiceOS app itself (it needs the macOS app and a
   microphone). Run step 0 first on the demo machine; if VoiceOS picks a different tool or phrasing than
   expected, the PrecisionGuard panel shows exactly what was received before anything is applied.

@@ -1,9 +1,9 @@
 // Authoritative scene store + command engine.
 // Every mutation — voice (MCP), typed text or manual UI — goes through execute()/confirm().
 import { DEFAULT_COLOR, parseColor } from '../shared/colors';
-import { DIM_KEYS, aabbHalf, boxesOverlap, extents } from '../shared/geometry';
+import { DIM_KEYS, aabbHalf, boxesOverlap, extents, holeLength, holeProblem, volume } from '../shared/geometry';
 import type {
-  CadObject, Change, Command, CommandMeta, CommandResult, DimKey, Dimensions, HistoryEntry,
+  Axis, BlenderStatus, CadObject, Change, Command, CommandMeta, CommandResult, DimKey, Dimensions, HistoryEntry, Hole,
   LengthInput, McpStatus, PendingOperation, SceneState, Shape, Vec3,
 } from '../shared/types';
 import { SHAPES } from '../shared/types';
@@ -22,6 +22,7 @@ interface Snapshot {
 }
 
 const MCP_ALIVE_MS = 8000;
+const BLENDER_ALIVE_MS = 4000;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const COUNT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 const list = (items: string[]) =>
@@ -52,6 +53,8 @@ export class SceneStore {
     toolCalls: 0,
   };
   private mcpAliveLast = false;
+  private blender = { version: null as string | null, lastSeenAt: null as number | null, appliedRevision: null as number | null };
+  private blenderAliveLast = false;
   private listeners = new Set<(e: StoreEvent) => void>();
 
   // ---------- subscriptions ----------
@@ -89,6 +92,7 @@ export class SceneStore {
       redoLabel: this.redoStack.at(-1)?.label ?? null,
       history: this.history,
       mcp: this.mcpStatus(),
+      blender: this.blenderStatus(),
     });
   }
 
@@ -121,13 +125,42 @@ export class SceneStore {
     this.publish();
   }
 
-  /** Called periodically so the UI learns when the MCP process appears or goes away. */
+  /** Called periodically so the UI learns when the MCP process or Blender appears or goes away. */
   tick() {
     const alive = this.mcpStatus().processAlive;
-    if (alive !== this.mcpAliveLast) {
+    const blender = this.blenderStatus().connected;
+    if (alive !== this.mcpAliveLast || blender !== this.blenderAliveLast) {
       this.mcpAliveLast = alive;
+      this.blenderAliveLast = blender;
       this.publish();
     }
+  }
+
+  // ---------- Blender link (the add-on polls; these are real signals from Blender) ----------
+
+  private blenderStatus(): BlenderStatus {
+    const seen = this.blender.lastSeenAt;
+    return { ...this.blender, connected: seen !== null && Date.now() - seen < BLENDER_ALIVE_MS };
+  }
+
+  /**
+   * Scene for the Blender add-on. `key` changes whenever Blender needs to re-sync.
+   * Blender mirrors committed objects, plus the pending proposal as a wireframe preview.
+   */
+  blenderScene(version: string | null, appliedRevision: number | null) {
+    const before = this.blender.appliedRevision;
+    this.blender = { version: version ?? this.blender.version, lastSeenAt: Date.now(), appliedRevision: appliedRevision ?? before };
+    this.tick();
+    if (appliedRevision !== null && appliedRevision !== before) this.publish();
+    const p = this.pending;
+    const deleting = (id: string) => p?.kind === 'reset' || (p?.kind === 'delete' && p.targetId === id);
+    return structuredClone({
+      key: `${this.revision}:${p?.id ?? '-'}`,
+      revision: this.revision,
+      units: 'mm',
+      objects: this.objects.map((o) => ({ ...o, pendingDelete: deleting(o.id) })),
+      preview: p && p.kind !== 'delete' && p.kind !== 'reset' ? p.after : null,
+    });
   }
 
   // ---------- helpers ----------
@@ -292,7 +325,7 @@ export class SceneStore {
       case 'create': {
         const shape = String(cmd.shape ?? '').trim().toLowerCase() as Shape;
         if (!SHAPES.includes(shape)) {
-          throw new CadError(`Unsupported shape "${cmd.shape}". Supported shapes: box, cylinder, sphere.`);
+          throw new CadError(`Unsupported shape "${cmd.shape}". Supported shapes: box, cylinder, sphere, monkey.`);
         }
         const dimensions = this.resolveDims(shape, cmd);
         const name = cmd.name?.trim() || this.uniqueName(`${cap(shape)} ${this.nextObject}`);
@@ -308,7 +341,7 @@ export class SceneStore {
           z: coord(p.z, 'Z', 0),
         };
         const obj: CadObject = {
-          id: `obj_${this.nextObject}`, name, shape, dimensions, position, rotation: { x: 0, y: 0, z: 0 }, color,
+          id: `obj_${this.nextObject}`, name, shape, dimensions, position, rotation: { x: 0, y: 0, z: 0 }, color, holes: [],
         };
         return this.newObjectOp(meta, obj, 'Create');
       }
@@ -321,6 +354,10 @@ export class SceneStore {
           .map((k) => ({ label: cap(k), from: fmtMm(before.dimensions[k]!), to: fmtMm(dimensions[k]!) }));
         if (changes.length === 0) throw new CadError(`"${before.name}" already has those dimensions.`);
         const after: CadObject = { ...before, dimensions, position: { ...before.position } };
+        after.holes.forEach((h, i) => {
+          const problem = holeProblem(after, h, after.holes.slice(0, i));
+          if (problem) throw new CadError(`With those dimensions a hole in "${before.name}" would no longer be valid: ${problem}`);
+        });
         // Keep the base where it is when an upright object changes height.
         const dy = extents(after.shape, dimensions).y - extents(before.shape, before.dimensions).y;
         if (dy !== 0 && before.rotation.x === 0 && before.rotation.z === 0) {
@@ -367,6 +404,47 @@ export class SceneStore {
         if (changes.length === 0) throw new CadError(`"${before.name}" is already at that position.`);
         return this.makeOp('move', meta, action,
           `${action} "${before.name}" → ${posText(position)}`, before, { ...before, position }, changes);
+      }
+
+      case 'hole': {
+        const before = this.resolve(cmd.target);
+        const axis = String(cmd.axis ?? 'y').trim().toLowerCase() as Axis;
+        if (axis !== 'x' && axis !== 'y' && axis !== 'z') throw new CadError('Hole axis must be X, Y or Z.');
+        const size: Partial<Record<'diameter' | 'radius', number>> = {};
+        for (const key of ['diameter', 'radius'] as const) {
+          if (cmd[key] === undefined || cmd[key] === null) continue;
+          const mm = toMm(this.finite(cmd[key], `Hole ${key}`), cmd.unit);
+          if (mm <= 0) throw new CadError(`Hole ${key} must be greater than 0 mm.`);
+          size[key] = mm;
+        }
+        if (size.diameter !== undefined && size.radius !== undefined && Math.abs(size.diameter - 2 * size.radius) > 1e-6) {
+          throw new CadError('Diameter and radius are inconsistent.');
+        }
+        const diameter = size.diameter ?? (size.radius !== undefined ? size.radius * 2 : undefined);
+        if (diameter === undefined) throw new CadError('Please specify the hole diameter.');
+        const offset: Vec3 = { x: 0, y: 0, z: 0 };
+        for (const k of ['x', 'y', 'z'] as const) {
+          if (cmd[k] !== undefined && k !== axis) offset[k] = toMm(this.finite(cmd[k], `Offset ${k.toUpperCase()}`), cmd.unit);
+        }
+        const hole: Hole = { diameter, axis, offset };
+        const problem = holeProblem(before, hole, before.holes);
+        if (problem) throw new CadError(problem);
+        const after: CadObject = { ...before, holes: [...before.holes, hole] };
+        const [u, v] = (['x', 'y', 'z'] as const).filter((k) => k !== axis);
+        return this.makeOp('modify', meta, 'Drill through-hole',
+          `Drill ⌀${fmt(diameter)} mm hole through "${before.name}" along ${axis.toUpperCase()}`, before, after, [
+            { label: 'Hole diameter', from: null, to: fmtMm(diameter) },
+            { label: 'Hole direction', from: null, to: `along ${axis.toUpperCase()}, through (${fmtMm(holeLength(before, axis))})` },
+            { label: 'Offset from centre', from: null, to: `${u.toUpperCase()} ${fmt(offset[u])}, ${v.toUpperCase()} ${fmt(offset[v])} mm` },
+            { label: 'Volume', from: `${fmt(volume(before)!)} mm³`, to: `${fmt(volume(after)!)} mm³` },
+          ]);
+      }
+
+      case 'remove_holes': {
+        const before = this.resolve(cmd.target);
+        if (before.holes.length === 0) throw new CadError(`"${before.name}" has no holes.`);
+        return this.makeOp('modify', meta, 'Remove holes', `Remove ${before.holes.length} hole(s) from "${before.name}"`,
+          before, { ...before, holes: [] }, [{ label: 'Holes', from: String(before.holes.length), to: '0' }]);
       }
 
       case 'rotate': {
@@ -590,6 +668,7 @@ export class SceneStore {
     return this.objects
       .map((o) => `• ${o.name} [${o.id}] — ${o.shape}, ${dimsText(o.shape, o.dimensions)}; centre ${posText(o.position)}; `
         + `rotation X ${fmt(o.rotation.x)}° Y ${fmt(o.rotation.y)}° Z ${fmt(o.rotation.z)}°; colour ${o.color}`
+        + (o.holes.length ? `; ${o.holes.length} through-hole(s): ${o.holes.map((h) => `⌀${fmt(h.diameter)} mm along ${h.axis.toUpperCase()}`).join(', ')}` : '')
         + (o.id === this.selectedId ? ' (selected)' : ''))
       .join('\n');
   }

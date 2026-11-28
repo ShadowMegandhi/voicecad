@@ -95,6 +95,13 @@ export function createApp(store = new SceneStore()) {
     res.json(store.exportProject());
   });
 
+  // Polled by the VoiceCAD Blender add-on (blender/voicecad_bridge.py). Each poll doubles as its heartbeat.
+  app.get('/api/blender/scene', (req, res) => {
+    const applied = Number(req.query.applied);
+    const scene = store.blenderScene(req.get('x-blender-version') ?? null, Number.isInteger(applied) ? applied : null);
+    res.json(req.query.key === scene.key ? { key: scene.key, unchanged: true } : scene);
+  });
+
   // Heartbeat from the stdio MCP server process, so the UI can show its real status.
   app.post('/api/mcp/heartbeat', (req, res) => {
     store.mcpHeartbeat(req.get('x-voicecad-mcp-client') ?? null);

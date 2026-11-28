@@ -4,7 +4,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { DIM_KEYS } from '../shared/geometry';
 import { exportStl } from '../shared/stl';
-import type { McpStatus, Shape } from '../shared/types';
+import type { BlenderStatus, McpStatus, Shape } from '../shared/types';
 import { SHAPES } from '../shared/types';
 import { api, download, useScene } from './api';
 import { GuardPanel, History, Inspector, ObjectTree, SHAPE_ICON } from './Panels';
@@ -137,7 +137,7 @@ export default function App() {
 
       <footer className="bottom">
         <CommandBar />
-        <IntegrationStatus mcp={state.mcp} live={live} />
+        <IntegrationStatus mcp={state.mcp} blender={state.blender} revision={state.revision} live={live} />
       </footer>
 
       {adding && <AddShapeDialog shape={adding} onClose={() => setAdding(null)} />}
@@ -185,7 +185,7 @@ const ago = (t: number, now: number) => {
 };
 
 /** Real integration status, derived from heartbeats and tool calls sent by the MCP server process. */
-function IntegrationStatus({ mcp, live }: { mcp: McpStatus; live: boolean }) {
+function IntegrationStatus({ mcp, blender, revision, live }: { mcp: McpStatus; blender: BlenderStatus; revision: number; live: boolean }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -193,19 +193,24 @@ function IntegrationStatus({ mcp, live }: { mcp: McpStatus; live: boolean }) {
   }, []);
   const tone = mcp.processAlive ? 'ok' : mcp.toolCalls > 0 || mcp.lastHeartbeatAt ? 'warn' : 'off';
   const headline = mcp.processAlive
-    ? `MCP server connected${mcp.clientName ? ` · client: ${mcp.clientName}` : ''}`
+    ? `VoiceOS MCP connected${mcp.clientName ? ` (${mcp.clientName})` : ''}`
     : mcp.lastHeartbeatAt
       ? 'MCP server process stopped'
-      : 'VoiceOS MCP server not detected';
+      : 'VoiceOS MCP not detected';
   const detail = mcp.lastToolAt
     ? `${mcp.toolCalls} tool call${mcp.toolCalls === 1 ? '' : 's'} · last: ${mcp.lastTool} ${ago(mcp.lastToolAt, now)}`
-    : mcp.processAlive
-      ? 'no tool calls yet'
-      : 'add it in VoiceOS → Settings → Integrations';
+    : mcp.processAlive ? 'no tool calls yet' : 'see README';
   return (
     <div className="status-bar">
       <span className={`dot ${tone}`} />
       <span><b>{headline}</b> · {detail}</span>
+      <span className="divider" />
+      <span className={`dot ${blender.connected ? 'ok' : blender.lastSeenAt ? 'warn' : 'off'}`} />
+      <span title="Driven by the VoiceCAD add-on polling from inside Blender">
+        {blender.connected
+          ? <><b>Blender {blender.version ?? ''} linked</b> · {blender.appliedRevision === revision ? 'in sync' : 'syncing…'}</>
+          : blender.lastSeenAt ? 'Blender link lost' : 'Blender not linked'}
+      </span>
       <span className="divider" />
       <span className={`dot ${live ? 'ok' : 'warn'}`} />
       <span>Backend {live ? 'live' : 'reconnecting…'}</span>

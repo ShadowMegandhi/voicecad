@@ -40,17 +40,17 @@ describe('unit conversion', () => {
 describe('shape dimensions, volume and area', () => {
   it('box', () => {
     const d = { width: 80, height: 10, depth: 50 };
-    expect(volume('box', d)).toBe(40000);
-    expect(surfaceArea('box', d)).toBe(2 * (800 + 4000 + 500));
+    expect(volume({ shape: 'box', dimensions: d })).toBe(40000);
+    expect(surfaceArea({ shape: 'box', dimensions: d })).toBe(2 * (800 + 4000 + 500));
   });
   it('cylinder', () => {
     const d = { diameter: 20, height: 30 };
-    expect(volume('cylinder', d)).toBeCloseTo(Math.PI * 100 * 30, 9);
-    expect(surfaceArea('cylinder', d)).toBeCloseTo(2 * Math.PI * 10 * 40, 9);
+    expect(volume({ shape: 'cylinder', dimensions: d })).toBeCloseTo(Math.PI * 100 * 30, 9);
+    expect(surfaceArea({ shape: 'cylinder', dimensions: d })).toBeCloseTo(2 * Math.PI * 10 * 40, 9);
   });
   it('sphere', () => {
-    expect(volume('sphere', { diameter: 20 })).toBeCloseTo((4 / 3) * Math.PI * 1000, 9);
-    expect(surfaceArea('sphere', { diameter: 20 })).toBeCloseTo(400 * Math.PI, 9);
+    expect(volume({ shape: 'sphere', dimensions: { diameter: 20 } })).toBeCloseTo((4 / 3) * Math.PI * 1000, 9);
+    expect(surfaceArea({ shape: 'sphere', dimensions: { diameter: 20 } })).toBeCloseTo(400 * Math.PI, 9);
   });
   it('radius becomes diameter; new objects rest on the ground', () => {
     const s = new SceneStore();

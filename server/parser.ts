@@ -98,6 +98,26 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
 
   let m: RegExpExecArray | null;
 
+  // drill a 10 mm hole through the base plate [at x 20 z 10] [along z]
+  if ((m = /^(?:drill|add|make|cut|put|create)\s+(?:a |an )?(.*?)\s*hole\b\s*(.*)$/.exec(s))) {
+    const rest = m[2];
+    const sized = new RegExp(`${NUM}\\s*${UNIT}?`).exec(m[1])
+      ?? new RegExp(`(?:diameter|radius|wide|of)\\s*(?:of\\s*)?${NUM}\\s*${UNIT}?`).exec(rest);
+    const radius = /radius/.test(m[1] + rest);
+    const axis = /(?:along|about)\s+(?:the\s+)?([xyz])\b/.exec(rest)?.[1];
+    const coords: { x?: number; y?: number; z?: number } = {};
+    (/\b(?:at|offset)\s+(.*)$/.exec(rest)?.[1] ?? '').replace(new RegExp(`\\b([xyz])\\s*${NUM}`, 'g'), (_w, k: 'x' | 'y' | 'z', n: string) => {
+      coords[k] = Number(n);
+      return '';
+    });
+    const name = /\b(?:through|in|into|on)\s+(?!diameter|radius)(.+?)(?=\s+(?:at|offset|along|with|of)\b|$)/.exec(rest)?.[1];
+    const size = sized ? { [radius ? 'radius' : 'diameter']: Number(sized[1]), unit: sized[2] } : {};
+    return cmd({ type: 'hole', target: name ? clean(name) : undefined, axis, ...coords, ...size });
+  }
+  if ((m = /^(?:remove|delete|fill)\s+(?:all\s+)?(?:the\s+)?holes?\s*(?:from|in|of)?\s*(.*)$/.exec(s))) {
+    return cmd({ type: 'remove_holes', target: clean(m[1]) || undefined });
+  }
+
   // create a box named base plate 80 millimetres wide 50 millimetres deep and 10 millimetres tall
   if ((m = /^(?:create|add|make|new)\s+(?:a |an )?(?:new )?([a-z]+)(?:\s+(?:named|called)\s+(.+?))?(?=\s+(?:with|of|that|-?\d)|$)(.*)$/.exec(s))
     && !/^(it|the)$/.test(m[1])) {
@@ -113,6 +133,7 @@ export function parseCommand(input: string, pending: PendingOperation | null): P
       return err('Please specify which dimension to change (for example "width").');
     }
     const key = dimChanges[0].label.toLowerCase() as DimKey;
+    if (!['width', 'height', 'depth', 'diameter'].includes(key)) return err('Please restate the full command with the corrected value.');
     return cmd({ type: 'modify', target: pending.targetId, [key]: Number(m[1]), unit: m[2] });
   }
 

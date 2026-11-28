@@ -1,13 +1,17 @@
 # VoiceCAD — Speak. Verify. Build.
 
-Voice-controlled parametric CAD for the Terminal X26 hackathon. You speak to **VoiceOS**; VoiceOS calls
-VoiceCAD's **MCP tools**; every geometry change is first shown as a **PrecisionGuard** proposal (command
-read-back + cyan ghost preview) and only touches the model after you say **"confirm"**.
+Voice-controlled CAD for the Terminal X26 hackathon. You speak to **VoiceOS**; VoiceOS calls VoiceCAD's
+**MCP tools**; every geometry change is first shown as a **PrecisionGuard** proposal (command read-back +
+ghost preview) and only touches the model after you say **"confirm"**. The confirmed model is mirrored
+live into **Blender**, which builds the real geometry with its own API (meshes, Boolean holes, Suzanne).
 
 ```
-VoiceOS ──stdio MCP──▶ mcp/server.ts ──HTTP──▶ Express command engine ──▶ scene store ──SSE──▶ React + Three.js
-                                                  ▲ typed text / manual UI use the same pipeline
+VoiceOS ──stdio MCP──▶ mcp/server.ts ──HTTP──▶ Express command engine ──▶ scene store ──SSE──▶ web verification UI
+                                                  ▲ typed text / manual UI            └──HTTP poll──▶ Blender add-on (bpy)
 ```
+
+VoiceCAD is the voice + verification layer; Blender is the modeller you finish, render and export in.
+The web app also works on its own if Blender is not running.
 
 ## Quick start
 
@@ -45,11 +49,40 @@ VoiceOS runs custom integrations as local **stdio MCP servers**
 5. Use **Agent Mode** (hold your Agent Mode shortcut; on Windows the default is Left Ctrl + Left Alt) and
    say **"Check VoiceCAD status."** VoiceOS should call `voicecad_status` and the status bar shows the call.
 
-If the backend uses another port, set `VOICECAD_PORT` for both processes.
+If the backend uses another port, set `VOICECAD_PORT` for both processes. After pulling new code that adds
+MCP tools, turn the Voicecad app off and on in VoiceOS's **My Apps** (or restart VoiceOS) so it reloads them.
 
 Troubleshooting: the MCP server logs to stderr (`[voicecad-mcp] …`). If a tool answers *"The VoiceCAD app
 is not running"*, start `npm run dev`. You can test the server without VoiceOS using
 `npx @modelcontextprotocol/inspector $(npm run -s mcp:command)`.
+
+## Connect Blender
+
+1. Install [Blender](https://www.blender.org/download/) (add-on written for 3.6+; verified on 5.3).
+2. In Blender: **Edit → Preferences → Add-ons → Install from Disk…** (the small arrow at the top right;
+   on older versions the **Install…** button). Pick `blender/voicecad_bridge.py` from this folder, then tick
+   **VoiceCAD Bridge** to enable it.
+3. In the 3D viewport press **N**, open the **VoiceCAD** tab and click **Connect to VoiceCAD**
+   (`npm run dev` must be running).
+4. The VoiceCAD status bar shows **Blender x.y linked · in sync**. Objects appear in a `VoiceCAD` collection.
+
+What you get in Blender:
+
+- Every confirmed object, at exact size. The add-on sets the scene to millimetres (1 unit = 1 mm) and
+  converts axes (VoiceCAD Y-up → Blender Z-up).
+- Holes as live, non-destructive **Boolean modifiers** (the cutter is a hidden wire object parented to the part).
+- The monkey is Blender's own Suzanne primitive.
+- The pending proposal as a cyan **wireframe** object — nothing is applied in Blender until you confirm.
+  An object pending deletion turns red.
+- Undo/redo in VoiceCAD is mirrored too.
+
+The link is one-way: VoiceCAD → Blender. Use VoiceCAD (voice) to change the mirrored objects; anything
+else you add or do in Blender (materials, lights, renders, your own meshes, export) is left alone, but
+manual edits to a mirrored object are overwritten the next time that object changes in VoiceCAD.
+
+The add-on accepts only a fixed list of shapes and parameters over localhost. It never receives or runs
+code. (The public "MCP for Blender" project works by letting the AI execute arbitrary Python inside
+Blender; that would bypass PrecisionGuard, so VoiceCAD uses its own narrow bridge instead.)
 
 ## Scripts
 
@@ -62,12 +95,13 @@ is not running"*, start `npm run dev`. You can test the server without VoiceOS u
 | `npm test` | Vitest suite (engine, parser, MCP end-to-end, export) |
 | `npm run typecheck` | TypeScript check |
 | `npm run check` | Typecheck + tests + build |
+| `python scripts/verify-blender-bridge.py` | Optional: headless check of the Blender add-on against the running app (needs `pip install bpy`) |
 
 ## MCP tools
 
 `voicecad_status`, `create_shape`, `modify_dimensions`, `select_object`, `move_object`, `rotate_object`,
 `set_color`, `delete_object`, `confirm_operation`, `cancel_operation`, `undo`, `redo`, `describe_scene`,
-plus `place_on_top`, `duplicate_object`, `rename_object`, `reset_scene`.
+plus `add_hole`, `remove_holes`, `place_on_top`, `duplicate_object`, `rename_object`, `reset_scene`.
 
 All inputs use strict Zod schemas (unknown arguments are rejected). Tools only send structured commands
 to the backend — there is no code execution path.
@@ -76,8 +110,13 @@ to the backend — there is no code execution path.
 
 - **Units**: stored in millimetres. Inputs accept mm, cm (×10), m (×1000), inches (×25.4).
 - **Axes**: X = width, Y = height (up), Z = depth. `position` is the object's centre. New objects rest on Y = 0.
-- **Primitives**: box (width, height, depth), cylinder (diameter or radius, height), sphere (diameter or radius).
-  Geometry is regenerated from the stored parameters; volume and surface area use closed-form formulas.
+- **Primitives**: box (width, height, depth), cylinder (diameter or radius, height), sphere (diameter or radius),
+  monkey (height — Blender's Suzanne). Geometry is regenerated from the stored parameters; volume and
+  surface area use closed-form formulas (not available for the monkey, which is a free-form mesh).
+- **Holes**: round through-holes in boxes (along X, Y or Z) and cylinders (along the axis), centred or offset
+  from the object's centre. A hole must fit inside the face, may not overlap another hole, and all holes
+  in one object share an axis — those rules keep volume and area exact. Resizing a part so that a hole no
+  longer fits is rejected.
 - **PrecisionGuard** (default): create, resize, move, rotate and delete produce one pending operation with a
   unique ID, tied to the scene revision. A new proposal replaces the pending one (that is how
   "actually, make it 90" works). Stale or repeated confirmations are rejected. Colour, rename and selection
@@ -107,7 +146,7 @@ to the backend — there is no code execution path.
 ## Implemented
 
 Voice (MCP), typed-text and manual input through one validated pipeline · two-stage PrecisionGuard with
-ghost preview, correction, confirm/cancel · red pending-delete highlight · snapshot undo/redo · CAD-style
+ghost preview, correction, confirm/cancel · live Blender mirror (add-on) · through-holes · monkey primitive · red pending-delete highlight · snapshot undo/redo · CAD-style
 dimension annotations (committed vs pending) · inspector with editable numeric inputs, volume and surface
 area · object tree and command history with source/outcome · camera presets and orientation gizmo ·
 approximate bounding-box overlap warnings · JSON and STL export · Rapid Mode · place-on-top, duplicate,
@@ -115,11 +154,17 @@ rename, reset.
 
 ## Known limitations
 
-- Not implemented: cones, hollow tubes, boolean subtraction.
+- "Complex" shapes are limited to what is built in: the monkey works because Suzanne is a Blender primitive.
+  Arbitrary requests ("make a dragon") are rejected as unsupported shapes; nothing generates free-form models.
+- Holes are round through-holes only: no blind holes, slots, or holes in spheres/monkeys, and no general
+  Boolean operations between objects.
+- The Blender link is one-way and was verified with Blender's Python module (5.3) headlessly; the add-on's
+  panel and live timer were not exercised inside the interactive Blender app.
+- Not implemented: cones, hollow tubes.
 - The scene lives in memory; restarting the backend clears it (export JSON to keep a record — there is no import yet).
 - The text parser is a small deterministic fallback for the demo phrasings, not natural-language understanding.
 - Overlap warnings use axis-aligned bounding boxes and are approximate.
-- Curved surfaces are tessellated for display/STL (64 segments); parametric values stay exact.
+- Curved surfaces are tessellated for display, STL and Blender (48–64 segments); parametric values stay exact.
 - Dimension annotations are drawn for the selected object and the pending ghost only.
 - VoiceOS itself decides which tool to call from speech; VoiceCAD verifies the result rather than the audio.
 - A demonstration tool: it makes no claim of industrial CAD accuracy, structural safety or manufacturing readiness.

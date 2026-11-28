@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, Box, Check, Circle, Copy, Cylinder, Keyboard, Mic, MousePointer2, ShieldCheck, Trash2, X,
+  AlertTriangle, Box, Check, Circle, CircleDot, Copy, Cylinder, Keyboard, Mic, MousePointer2, ShieldCheck, Smile, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DIM_KEYS, surfaceArea, volume } from '../shared/geometry';
@@ -7,7 +7,7 @@ import type { CadObject, Command, CommandSource, HistoryEntry, SceneState, Shape
 import { fmt } from '../shared/units';
 import { api } from './api';
 
-export const SHAPE_ICON: Record<Shape, typeof Box> = { box: Box, cylinder: Cylinder, sphere: Circle };
+export const SHAPE_ICON: Record<Shape, typeof Box> = { box: Box, cylinder: Cylinder, sphere: Circle, monkey: Smile };
 const SOURCE_ICON: Record<CommandSource, typeof Box> = { mcp: Mic, text: Keyboard, manual: MousePointer2 };
 const SOURCE_LABEL: Record<CommandSource, string> = { mcp: 'VoiceOS · MCP', text: 'Typed text', manual: 'Manual' };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -223,7 +223,10 @@ function ObjectSpecs({ o }: { o: CadObject }) {
   useEffect(() => setName(o.name), [o.name]);
   const send = (command: Command) => void api.command(command);
   const Icon = SHAPE_ICON[o.shape];
-  const v = volume(o.shape, o.dimensions);
+  const v = volume(o);
+  const area = surfaceArea(o);
+  const [holeDia, setHoleDia] = useState('');
+  const canDrill = o.shape === 'box' || o.shape === 'cylinder';
 
   return (
     <div className="specs">
@@ -273,10 +276,37 @@ function ObjectSpecs({ o }: { o: CadObject }) {
           <span className="mono">{o.color}</span>
         </dd>
         <dt>Volume</dt>
-        <dd>{fmt(v)} mm³ <span className="muted">({fmt(v / 1000)} cm³)</span></dd>
+        <dd>{v === null ? <span className="muted">free-form mesh — no exact formula</span> : <>{fmt(v)} mm³ <span className="muted">({fmt(v / 1000)} cm³)</span></>}</dd>
         <dt>Surface area</dt>
-        <dd>{fmt(surfaceArea(o.shape, o.dimensions))} mm²</dd>
+        <dd>{area === null ? <span className="muted">—</span> : `${fmt(area)} mm²`}</dd>
       </dl>
+
+      {canDrill && (
+        <>
+          <h3>Through-holes <span className="count">{o.holes.length}</span></h3>
+          {o.holes.map((h, i) => (
+            <div key={i} className="hole-row">
+              <CircleDot size={12} /> ⌀ {fmt(h.diameter)} mm along {h.axis.toUpperCase()}
+              <span className="muted">
+                offset {(['x', 'y', 'z'] as const).filter((k) => k !== h.axis).map((k) => `${k.toUpperCase()} ${fmt(h.offset[k])}`).join(', ')}
+              </span>
+            </div>
+          ))}
+          <form
+            className="hole-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              // An empty field is sent as missing, so the backend asks for it rather than guessing.
+              send({ type: 'hole', target: o.id, diameter: holeDia.trim() ? Number(holeDia) : undefined });
+              setHoleDia('');
+            }}
+          >
+            <label className="num"><span>⌀</span><input inputMode="decimal" value={holeDia} onChange={(e) => setHoleDia(e.target.value)} placeholder="diameter" /><i>mm</i></label>
+            <button className="btn" type="submit">Drill</button>
+            {o.holes.length > 0 && <button className="btn" type="button" onClick={() => send({ type: 'remove_holes', target: o.id })}>Clear</button>}
+          </form>
+        </>
+      )}
 
       <div className="actions">
         <button className="btn" onClick={() => send({ type: 'duplicate', target: o.id })}><Copy size={13} /> Duplicate</button>

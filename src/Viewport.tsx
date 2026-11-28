@@ -1,6 +1,6 @@
 // 3D viewport. Scene units are millimetres; Y is up. Renders committed objects from backend
 // state, plus the PrecisionGuard ghost preview for the pending operation.
-import { Edges, GizmoHelper, GizmoViewport, Grid, Html, Line, OrbitControls, Outlines } from '@react-three/drei';
+import { Edges, GizmoHelper, GizmoViewport, Grid, Line, OrbitControls, Outlines } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
@@ -21,11 +21,54 @@ export interface ViewRequest {
 }
 
 function useGeometry(o: CadObject) {
-  const key = `${o.shape}:${JSON.stringify(o.dimensions)}`;
+  const key = `${o.shape}:${JSON.stringify(o.dimensions)}:${JSON.stringify(o.holes)}`;
   // Geometry is regenerated from the exact parametric dimensions — meshes are never scaled.
   const geometry = useMemo(() => makeGeometry(o), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => geometry.dispose(), [geometry]);
   return geometry;
+}
+
+/**
+ * Measurement label drawn inside the WebGL scene as a constant-size sprite
+ * (a canvas texture — no DOM overlay to keep in sync).
+ */
+function Label({ position, text, pending }: { position: P3; text: string; pending: boolean }) {
+  const height = useThree((s) => s.size.height);
+  const fov = useThree((s) => (s.camera as THREE.PerspectiveCamera).fov);
+  const { texture, w, h } = useMemo(() => {
+    const scale = 2;
+    const font = '600 12px ui-monospace, Menlo, Consolas, monospace';
+    const canvas = document.createElement('canvas');
+    let ctx = canvas.getContext('2d')!;
+    ctx.font = font;
+    const w = Math.ceil(ctx.measureText(text).width) + 14;
+    const h = 20;
+    canvas.width = w * scale;
+    canvas.height = h * scale;
+    ctx = canvas.getContext('2d')!;
+    ctx.scale(scale, scale);
+    ctx.fillStyle = pending ? 'rgba(4, 28, 36, 0.94)' : 'rgba(10, 15, 26, 0.92)';
+    ctx.strokeStyle = pending ? CYAN : '#64748b';
+    if (pending) ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.roundRect(0.5, 0.5, w - 1, h - 1, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = font;
+    ctx.fillStyle = pending ? CYAN : '#f1f5f9';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 7, h / 2 + 0.5);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return { texture, w, h };
+  }, [text, pending]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  const k = (2 * Math.tan((fov * DEG) / 2)) / height; // scene units per pixel at unit distance
+  return (
+    <sprite position={position} scale={[w * k, h * k, 1]} renderOrder={10}>
+      <spriteMaterial map={texture} sizeAttenuation={false} depthTest={false} transparent toneMapped={false} />
+    </sprite>
+  );
 }
 
 function Placed({ o, children }: { o: CadObject; children: React.ReactNode }) {
@@ -61,7 +104,7 @@ function Solid({ o, selected, deleting }: { o: CadObject; selected: boolean; del
           transparent={deleting}
           opacity={deleting ? 0.8 : 1}
         />
-        <Edges threshold={20} color={deleting ? '#ffe4e6' : '#0b1220'} />
+        {o.shape !== 'monkey' && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#0b1220'} />}
         {(selected || deleting) && (
           <Outlines thickness={0.9} color={deleting ? RED : CYAN} />
         )}
@@ -83,6 +126,27 @@ function Ghost({ o }: { o: CadObject }) {
           <meshBasicMaterial color={CYAN} wireframe transparent opacity={0.18} depthWrite={false} />
         </mesh>
       )}
+    </Placed>
+  );
+}
+
+/** Highlights where a proposed hole will be drilled: a cyan rod poking out of both faces. */
+function HolePreview({ o }: { o: CadObject }) {
+  const h = o.holes[o.holes.length - 1];
+  const length = extents(o.shape, o.dimensions)[h.axis] * 1.5 + 10;
+  const rotation: P3 = h.axis === 'x' ? [0, 0, Math.PI / 2] : h.axis === 'z' ? [Math.PI / 2, 0, 0] : [0, 0, 0];
+  return (
+    <Placed o={o}>
+      <mesh position={[h.offset.x, h.offset.y, h.offset.z]} rotation={rotation} renderOrder={3}>
+        <cylinderGeometry args={[h.diameter / 2, h.diameter / 2, length, 48]} />
+        <meshBasicMaterial color={CYAN} transparent opacity={0.55} depthTest={false} />
+        <Edges threshold={20} color="#ecfeff" />
+      </mesh>
+      <Label
+        pending
+        text={`⌀ ${fmt(h.diameter)} mm · pending hole`}
+        position={[h.offset.x + (h.axis === 'x' ? length / 2 : 0), h.offset.y + (h.axis === 'y' ? length / 2 : 0), h.offset.z + (h.axis === 'z' ? length / 2 : 0)]}
+      />
     </Placed>
   );
 }
@@ -110,6 +174,8 @@ function Dimensions({ o, pending }: { o: CadObject; pending: boolean }) {
       { key: 'dia', label: `⌀ ${fmt(d.diameter!)}`, a: [-hx, hy + g, 0], b: [hx, hy + g, 0], a0: [-hx, hy, 0], b0: [hx, hy, 0] },
       { key: 'h', label: `H ${fmt(d.height!)}`, a: [hx + g, -hy, 0], b: [hx + g, hy, 0], a0: [hx, -hy, 0], b0: [hx, hy, 0] },
     );
+  } else if (o.shape === 'monkey') {
+    dims.push({ key: 'h', label: `H ${fmt(d.height!)}`, a: [hx + g, -hy, 0], b: [hx + g, hy, 0], a0: [0, -hy, 0], b0: [0, hy, 0] });
   } else {
     dims.push({ key: 'dia', label: `⌀ ${fmt(d.diameter!)}`, a: [-hx, hy + g, 0], b: [hx, hy + g, 0], a0: [-hx, 0, 0], b0: [hx, 0, 0] });
   }
@@ -121,16 +187,11 @@ function Dimensions({ o, pending }: { o: CadObject; pending: boolean }) {
           <Line points={[a, b]} color={color} lineWidth={1.5} dashed={pending} dashSize={g * 0.25} gapSize={g * 0.15} depthTest={false} renderOrder={5} />
           <Line points={[a0, a]} color={color} lineWidth={1} transparent opacity={0.55} depthTest={false} renderOrder={5} />
           <Line points={[b0, b]} color={color} lineWidth={1} transparent opacity={0.55} depthTest={false} renderOrder={5} />
-          <Html
-            center
+          <Label
+            pending={pending}
+            text={`${label} mm${pending ? ' · pending' : ''}`}
             position={[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]}
-            zIndexRange={[20, 0]}
-            style={{ pointerEvents: 'none' }}
-          >
-            <div className={`dim-label${pending ? ' pending' : ''}`}>
-              {label} mm{pending && <em>pending</em>}
-            </div>
-          </Html>
+          />
         </group>
       ))}
     </Placed>
@@ -173,6 +234,8 @@ export function Viewport({ state, showDims, view }: { state: SceneState; showDim
   const selected = objects.find((o) => o.id === selectedId);
   const ghost = pending && pending.kind !== 'delete' ? pending.after : null;
   const deletingAll = pending?.kind === 'reset';
+  // Pending dimension lines only when the proposal creates the object or changes a dimension.
+  const ghostDims = pending?.kind === 'create' || !!pending?.changes.some((c) => /^(Width|Height|Depth|Diameter)$/.test(c.label));
 
   return (
     <Canvas
@@ -217,9 +280,10 @@ export function Viewport({ state, showDims, view }: { state: SceneState; showDim
         />
       ))}
       {ghost && <Ghost o={ghost} />}
+      {ghost && pending?.before && ghost.holes.length > pending.before.holes.length && <HolePreview o={ghost} />}
 
       {showDims && selected && <Dimensions o={selected} pending={false} />}
-      {showDims && ghost && <Dimensions o={ghost} pending />}
+      {showDims && ghost && ghostDims && <Dimensions o={ghost} pending />}
 
       <OrbitControls makeDefault target={[0, 10, 0]} enableDamping dampingFactor={0.12} maxPolarAngle={Math.PI * 0.98} />
       <CameraRig request={view} objects={ghost ? [...objects, ghost] : objects} />
