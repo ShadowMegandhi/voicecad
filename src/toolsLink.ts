@@ -4,6 +4,7 @@
 import { useEffect } from 'react';
 
 const KEY = 'voicecad.toolsCode';
+const ACTIVE = 'voicecad.toolsActive';
 let memory: string | null = null; // used when localStorage is unavailable (private window, blocked storage)
 
 function newCode(): string {
@@ -41,11 +42,23 @@ function announce(projectId: string) {
 export function useAnnounceProject(projectId: string | null) {
   useEffect(() => {
     if (!projectId) return;
-    const ping = () => { if (document.visibilityState === 'visible') announce(projectId); };
-    ping();
-    const timer = setInterval(ping, 45_000);
-    document.addEventListener('visibilitychange', ping);
-    window.addEventListener('focus', ping);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', ping); window.removeEventListener('focus', ping); };
+    // The tab the user last worked in owns the link. A second project that is merely visible (another window,
+    // a second monitor) must not keep stealing it back, or Blender rebuilds and VoiceOS edits the wrong project.
+    const claim = () => {
+      if (document.visibilityState !== 'visible') return;
+      try { localStorage.setItem(ACTIVE, projectId); } catch { /* storage blocked: focus alone decides */ }
+      announce(projectId);
+    };
+    const keepAlive = () => {
+      if (document.visibilityState !== 'visible') return;
+      let active: string | null = null;
+      try { active = localStorage.getItem(ACTIVE); } catch { /* ignore */ }
+      if (document.hasFocus() || active === projectId) announce(projectId);
+    };
+    claim();
+    const timer = setInterval(keepAlive, 45_000);
+    document.addEventListener('visibilitychange', claim);
+    window.addEventListener('focus', claim);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', claim); window.removeEventListener('focus', claim); };
   }, [projectId]);
 }

@@ -4,7 +4,7 @@
 import { MATERIAL_PRESETS, TEXTURES } from '../shared/materials';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { SHAPE_DEFS, SHAPES } from '../shared/shapes';
+import { CREATABLE_SHAPES, SHAPE_DEFS } from '../shared/shapes';
 import type { Command, CommandResult, SceneState } from '../shared/types';
 
 export function createVoicecadMcp(BASE: string, log: (...args: unknown[]) => void = () => undefined): McpServer {
@@ -16,7 +16,8 @@ const server = new McpServer(
       + 'they only take effect after the user explicitly says "confirm". Never call confirm_operation on your own initiative. '
       + 'Never invent or guess a dimension the user did not say — call the tool with only what was said and relay any error. '
       + 'The user may have uploaded a REFERENCE PICTURE to the project (voicecad_status tells you). When they say "design this/that", '
-      + '"make it", "build what is in the picture", call design_object with their words: its AI designer sees the picture. '
+      + '"build what is in the picture", call design_object with their words: its AI designer sees the picture. '
+      + 'An edit of an existing object ("make it red", "make it bigger", "make it 90 millimetres") is NOT a design request: use the normal editing tools. '
       + 'Use get_reference_picture if you need to see the picture yourself.',
   },
 );
@@ -135,12 +136,12 @@ server.registerTool('voicecad_status', {
 
 server.registerTool('create_shape', {
   description:
-    `Propose ONE primitive: ${SHAPES.join(', ')}. Use this only when the user literally asks for that primitive. `
+    `Propose ONE primitive: ${CREATABLE_SHAPES.join(', ')}. Use this only when the user literally asks for that primitive. `
     + 'For a real-world object (desk, table, chair, shelf, bracket, ...) use create_table or create_assembly instead — never substitute a plain box. Box needs width (X), height (Y, vertical) and depth (Z). '
     + 'Cylinder needs diameter or radius, plus height. Sphere needs diameter or radius. Monkey (Blender\'s Suzanne head) needs height. Only pass dimensions the user stated; '
     + 'missing ones are rejected, never guessed. The shape rests on the ground unless a position is given. Creates a pending preview that needs confirmation.',
   inputSchema: z.strictObject({
-    shape: z.enum(SHAPES as [string, ...string[]]).describe(SHAPES.map((k) => `${k}: ${SHAPE_DEFS[k].hint}`).join('; ')),
+    shape: z.enum(CREATABLE_SHAPES as [string, ...string[]]).describe(CREATABLE_SHAPES.map((k) => `${k}: ${SHAPE_DEFS[k].hint}`).join('; ')),
     name: z.string().min(1).max(60).optional().describe('Unique object name, e.g. "base plate".'),
     width: len('Box width along X.'),
     height: len('Box or cylinder height along Y (vertical). "tall"/"thick" mean height.'),
@@ -258,7 +259,7 @@ server.registerTool('set_material', {
     + 'or everything selected (omit target) — e.g. "make the selected objects brushed aluminum", "change the desk surface to walnut", "make the window transparent" (opacity 0.35), '
     + '"set the roughness to 0.3", "restore the default material" (material "default"). '
     + `Presets: ${MATERIAL_PRESETS.map((p) => p.label.toLowerCase()).join(', ')}. `
-    + 'Pass only what the user asked for; a preset alone gives its standard look, and "matte black" is material "matte paint" with color "black". '
+    + 'Pass only what the user asked for; a material keeps the colour the object already has (a red part made metal stays red; an uncoloured part takes the material\'s own colour), and "matte black" is material "matte paint" with color "black". '
     + 'These are visual finishes only (no weight or strength data). Geometry never changes. Applied immediately; can be undone.',
   inputSchema: z.strictObject({
     target: z.string().min(1).optional().describe('Object name or ID, or a design name for all its parts. Omit to use the selection.'),
@@ -381,7 +382,7 @@ server.registerTool('design_object', {
     'Hand a plain-language request for a real-world object to VoiceCAD\'s built-in AI designer (Claude), which drafts it as parts sized and placed in context of the current scene '
     + '("make me a chair about 90 cm tall", "a bookshelf 2 m high with four shelves", "put a lamp on the desk"). Pass the user\'s request in full, including every size they said. '
     + 'REFERENCE PICTURE: if the user uploaded a reference picture to the project (voicecad_status says so), the AI designer SEES it. '
-    + 'For "design this / that / it", "make what is in the picture", "build it like the reference" call this tool and pass their words as they said them - do not describe the picture yourself or ask what "that" means. '
+    + 'For "design this / that", "make what is in the picture", "build it like the reference" call this tool and pass their words as they said them - do not describe the picture yourself or ask what "that" means. '
     + 'This is the preferred tool for anything that is not a single primitive. It can take up to a minute. If it answers that the AI designer is off, use create_table or create_assembly instead. Needs confirmation.',
   inputSchema: z.strictObject({ request: z.string().min(3).max(1000).describe('The user\'s request in their own words, complete with all stated sizes and units.') }),
 }, async ({ request }) => {

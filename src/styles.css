@@ -299,7 +299,9 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .dock {
   position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
   width: min(640px, calc(100% - 32px)); z-index: 5;
+  pointer-events: none; /* only the controls take clicks; the gaps around them belong to the 3D view */
 }
+.dock > * { pointer-events: auto; }
 .cmd {
   display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 12px;
   background: rgba(28, 32, 38, 0.94); border: 1px solid var(--line-strong); border-radius: 8px;
@@ -345,7 +347,7 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .note { align-items: flex-start; }
 .note svg { margin-top: 3px; }
 .draw-panel {
-  position: absolute; left: 12px; top: 12px; z-index: 6; width: 292px; max-height: calc(100% - 92px); overflow-y: auto;
+  position: absolute; left: 12px; top: 12px; z-index: 6; width: 292px; max-height: calc(100% - 132px); overflow-y: auto;
   display: flex; flex-direction: column; gap: 8px; padding: 12px;
   background: rgba(28, 32, 38, 0.96); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
@@ -407,8 +409,11 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 
 /* The toolbar must always fit: selection actions lose their labels first (their tooltips name them), then the rest. */
 @media (max-width: 1720px) { .toolbar .tb.act .lbl { display: none; } .toolbar .tb.act { padding: 0 8px; } }
-@media (max-width: 1520px) { .project { width: 112px; } .toolbar .sep { margin: 0 4px; } }
-@media (max-width: 1436px) { .toolbar .tb .lbl { display: none; } .toolbar .tb { padding: 0 8px; } }
+@media (max-width: 1540px) { .project { width: 112px; } .toolbar .sep { margin: 0 4px; } }
+@media (max-width: 1500px) { .toolbar .tb .lbl { display: none; } .toolbar .tb { padding: 0 8px; } }
+/* The Precision / Rapid switch is the app's safety state: it keeps its words while there is room for them. */
+@media (min-width: 1300px) and (max-width: 1500px) { .toolbar .tb.toggle.guard-on .lbl, .toolbar .tb.toggle.amber .lbl { display: inline; } }
+@media (max-width: 1150px) { .project-wrap, .project-wrap + .sep { display: none; } }
 @media (max-width: 1180px) {
   .app { grid-template-columns: 216px minmax(0, 1fr) 288px; }
   .status-bar .detail, .brand small, .scene-info .opt { display: none; }
@@ -418,7 +423,9 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
   .project-wrap, .project-wrap + .sep { display: none; }
   .toolbar .tb .lbl, .status-bar .status-text, .cmd .kbd { display: none; }
   .toolbar .tb { padding: 0 8px; }
-  .seg button { padding: 0 8px; }
+  .toolbar { padding: 0 8px; gap: 2px; }
+  .toolbar .lbl2, .toolbar .sep, .brand strong { display: none; }
+  .seg button { padding: 0 6px; }
   .hud { left: 12px; transform: none; white-space: normal; max-width: calc(100% - 120px); }
   .cmd .lbl { display: none; }
   .cmd { padding-left: 10px; }
@@ -472,7 +479,8 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
 .menu .export-job a { color: var(--accent); text-decoration: none; }
 
 /* ---------- reference picture under the command box (src/ReferenceImage.tsx) ---------- */
-.ref-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; pointer-events: auto; }
+.ref-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; pointer-events: none; }
+.ref-bar > * { pointer-events: auto; }
 .ref-btn { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 .ref-chip { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 6px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 6px; }
 .ref-chip img { width: 40px; height: 40px; object-fit: cover; border-radius: 4px; flex: none; }

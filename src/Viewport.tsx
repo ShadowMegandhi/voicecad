@@ -14,7 +14,7 @@ import { needsBlenderMesh } from '../shared/finish';
 import { TEXTURE_INFO, resolveLook } from '../shared/materials';
 import { API_BASE, api, apiUrl } from './api';
 import { boxSelect, modeOf, rectOf } from './boxSelect';
-import { lookPreview, lookProps, studioEnvironment, useLookPatch, withBoxUVs } from './materialLook';
+import { lookPreview, lookProps, setStudioTexture, studioEnvironment, useLookPatch, useStudioTexture, withBoxUVs } from './materialLook';
 import { isTyping } from './shortcuts';
 
 const DEG = Math.PI / 180;
@@ -164,6 +164,8 @@ function Solid({ o, selected, candidate, deleting, inert, blenderKey }: {
   // A blended model carries its own per-vertex colours (each area keeps the colour of the part it came from).
   const painted = !o.material && !look.texture && Boolean(geometry.getAttribute('color'));
   const surface = lookProps(painted ? { ...look, color: '#ffffff' } : look);
+  const studioTexture = useStudioTexture();
+  const studio = surface.reflective ? studioTexture : null;
   // Textures are mapped in millimetres, so the pattern keeps its size on every face when the object is resized.
   const tile = look.texture ? TEXTURE_INFO[look.texture].tile * look.textureScale : 0;
   const mapped = useMemo(() => (tile > 0 ? withBoxUVs(geometry, tile, look.textureRotation) : null), [geometry, tile, look.textureRotation]);
@@ -186,7 +188,7 @@ function Solid({ o, selected, candidate, deleting, inert, blenderKey }: {
         {deleting ? (
           <meshStandardMaterial key="deleting" color={RED} emissive={RED} emissiveIntensity={0.45} roughness={0.5} transparent opacity={0.8} />
         ) : (
-          <meshPhysicalMaterial key={`${painted ? 'v' : ''}${surface.key}`} vertexColors={painted} {...surface.props} />
+          <meshPhysicalMaterial key={`${painted ? 'v' : ''}${studio ? 'e' : ''}${surface.key}`} vertexColors={painted} envMap={studio} envMapIntensity={0.45} {...surface.props} />
         )}
         {o.shape !== 'monkey' && o.shape !== 'import' && !fromBlender && <Edges threshold={20} color={deleting ? '#ffe4e6' : '#15181c'} />}
         {fromBlender && (o.bevel ?? 0) > 0 && !o.smooth && <Edges threshold={35} color={deleting ? '#ffe4e6' : '#15181c'} />}
@@ -323,16 +325,14 @@ function CameraRig({ request, objects, focus }: { request: ViewRequest; objects:
   return null;
 }
 
-/** Studio reflections for the whole scene, so metal, glass and glossy finishes have something to reflect. */
+/** Studio reflections for metal, glass and glossy finishes. Plain coloured parts do not take them. */
 function StudioLight() {
   const gl = useThree((s) => s.gl);
-  const scene = useThree((s) => s.scene);
   useEffect(() => {
     const env = studioEnvironment(gl);
-    scene.environment = env.texture;
-    scene.environmentIntensity = 0.55;
-    return () => { scene.environment = null; env.dispose(); };
-  }, [gl, scene]);
+    setStudioTexture(env.texture);
+    return () => { setStudioTexture(null); env.dispose(); };
+  }, [gl]);
   return null;
 }
 
@@ -543,7 +543,7 @@ export function Viewport({ state, showDims, view, draw, onDrawPoint }: {
     >
       <color attach="background" args={['#111316']} />
       <StudioLight />
-      <hemisphereLight args={['#f2f4f7', '#1a1d21', 0.6]} />
+      <hemisphereLight args={['#f2f4f7', '#1a1d21', 0.85]} />
       <directionalLight position={[220, 380, 260]} intensity={2.3} castShadow shadow-mapSize={[2048, 2048]}>
         <orthographicCamera attach="shadow-camera" args={[-500, 500, 500, -500, 1, 2000]} />
       </directionalLight>
