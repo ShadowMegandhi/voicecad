@@ -78,8 +78,8 @@ describe('validation', () => {
     bad({ type: 'modify', target: 'base plate', depth: NaN }, /finite/);
   });
   it('rejects unsupported shapes', () => {
-    // 'cone' was the example here until cones became a registered shape; a torus is still unsupported.
-    bad({ type: 'create', shape: 'torus', diameter: 5, height: 5 }, /Unsupported shape/);
+    // The example here has to be a shape nobody builds: cones and then toruses became registered shapes.
+    bad({ type: 'create', shape: 'tesseract', diameter: 5, height: 5 }, /Unsupported shape/);
   });
   it('rejects conflicting radius and diameter, accepts consistent ones', () => {
     bad({ type: 'create', shape: 'sphere', diameter: 20, radius: 15 }, /Diameter and radius are inconsistent/);

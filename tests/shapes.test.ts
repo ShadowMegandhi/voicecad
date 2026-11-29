@@ -147,6 +147,34 @@ describe('shape registry', () => {
   it('the Blender add-on builds exactly the shapes flagged blender: true', () => {
     const py = readFileSync(new URL('../blender/voicecad_bridge.py', import.meta.url), 'utf8');
     const listed = /BLENDER_SHAPES = \(([^)]*)\)/.exec(py)![1].match(/"(\w+)"/g)!.map((x) => x.replace(/"/g, '')).sort();
-    expect(listed).toEqual(SHAPES.filter((k) => SHAPE_DEFS[k].blender).sort());
+    // Catalogue shapes (shared/kitShapes.ts) need no entry: the add-on builds them from the description it is sent.
+    expect(listed).toEqual(SHAPES.filter((k) => SHAPE_DEFS[k].blender && !('build' in SHAPE_DEFS[k])).sort());
+    expect(py).toMatch(/def build_kit\(/);
+  });
+});
+
+describe('star', () => {
+  it('is a five-point star whose mesh matches the stated extents, centred, with a tip along -Z', async () => {
+    const { makeGeometry } = await import('../shared/stl');
+    const d = { diameter: 100, height: 4 };
+    const g = makeGeometry({ shape: 'star', dimensions: d });
+    g.computeBoundingBox();
+    const b = g.boundingBox!;
+    const e = SHAPE_DEFS.star.extents(d);
+    expect(b.max.x - b.min.x).toBeCloseTo(e.x, 3);
+    expect(b.max.y - b.min.y).toBeCloseTo(e.y, 3);
+    expect(b.max.z - b.min.z).toBeCloseTo(e.z, 3);
+    expect((b.max.x + b.min.x) / 2).toBeCloseTo(0, 3);
+    expect((b.max.y + b.min.y) / 2).toBeCloseTo(0, 3);
+    expect((b.max.z + b.min.z) / 2).toBeCloseTo(0, 3);
+    // The lowest-Z point of the outline is a single tip on the centre line (x = 0).
+    const pos = g.getAttribute('position');
+    let tipX = NaN;
+    for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getZ(i) - b.min.z) < 1e-3) tipX = pos.getX(i);
+    expect(tipX).toBeCloseTo(0, 3);
+  });
+  it('is understood when typed', () => {
+    const p = parseCommand('create a star 80 mm in diameter and 5 mm tall', null);
+    expect(p.kind === 'command' && p.command.type === 'create' && p.command.shape).toBe('star');
   });
 });

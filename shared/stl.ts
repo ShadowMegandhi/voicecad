@@ -3,8 +3,11 @@
 // STL carries no unit information; VoiceCAD writes millimetres (Y is up, as modelled).
 import * as THREE from 'three';
 import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { extents } from './geometry';
 import { getImportedMesh } from './imported';
+import { type KitMesh, faceNormal, kitMesh } from './shapeKit';
+import { shapeBuild, starOutline } from './shapes';
 import { SUZANNE_INDICES, SUZANNE_POSITIONS } from './suzanne';
 import type { Axis, CadObject } from './types';
 
@@ -41,6 +44,8 @@ function drilledGeometry(o: Pick<CadObject, 'shape' | 'dimensions' | 'holes'>): 
 export function makeGeometry(o: Pick<CadObject, 'shape' | 'dimensions'> & { holes?: CadObject['holes']; meshId?: string }): THREE.BufferGeometry {
   const d = o.dimensions;
   if (o.holes?.length) return drilledGeometry({ ...o, holes: o.holes });
+  const build = shapeBuild(o.shape, d);
+  if (build) return kitGeometry(kitMesh(build));
   switch (o.shape) {
     case 'import': {
       // The file's mesh, stretched from its unit box to the object's size. Until it has loaded, a plain box stands in.
@@ -107,6 +112,15 @@ export function makeGeometry(o: Pick<CadObject, 'shape' | 'dimensions'> & { hole
       g.computeVertexNormals();
       return g;
     }
+    case 'star': {
+      const outline = starOutline(d.diameter! / 2);
+      // Drawn in (x, z), extruded, then turned so the thickness runs along Y and the outline keeps its (x, z).
+      const profile = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, z)));
+      const g = new THREE.ExtrudeGeometry(profile, { depth: d.height!, bevelEnabled: false });
+      g.rotateX(Math.PI / 2);
+      g.translate(0, d.height! / 2, 0);
+      return g;
+    }
     case 'monkey': {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(SUZANNE_POSITIONS.map((v) => v * d.height!), 3));
@@ -114,7 +128,37 @@ export function makeGeometry(o: Pick<CadObject, 'shape' | 'dimensions'> & { hole
       g.computeVertexNormals();
       return g;
     }
+    default:
+      throw new Error(`No geometry for shape "${String(o.shape)}".`);
   }
+}
+
+/**
+ * A kit mesh (polygons) as triangles. Polygons with more than four corners may be concave (a star, a heart), so
+ * they are triangulated in their own plane. Curved solids get smooth normals with their sharp edges kept.
+ */
+function kitGeometry(m: KitMesh): THREE.BufferGeometry {
+  const out: number[] = [];
+  const tri = (a: number[], b: number[], c: number[]) => out.push(...a, ...b, ...c);
+  for (const f of m.faces) {
+    const v = f.map((i) => m.vertices[i]);
+    if (v.length === 3) { tri(v[0], v[1], v[2]); continue; }
+    if (v.length === 4) { tri(v[0], v[1], v[2]); tri(v[0], v[2], v[3]); continue; }
+    const n = faceNormal(m.vertices, f);
+    const drop = Math.abs(n[0]) > Math.abs(n[1]) ? (Math.abs(n[0]) > Math.abs(n[2]) ? 0 : 2) : Math.abs(n[1]) > Math.abs(n[2]) ? 1 : 2;
+    const [a, b] = [0, 1, 2].filter((k) => k !== drop);
+    const flatPts = v.map((p) => new THREE.Vector2(p[a], p[b]));
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(flatPts, [])) {
+      // Keep each triangle facing the way its polygon does.
+      const ux = v[j][a] - v[i][a], uy = v[j][b] - v[i][b], wx = v[k][a] - v[i][a], wy = v[k][b] - v[i][b];
+      const sameSide = (ux * wy - uy * wx) * (flatPts.reduce((s, p, q) => { const r = flatPts[(q + 1) % flatPts.length]; return s + p.x * r.y - r.x * p.y; }, 0)) > 0;
+      if (sameSide) tri(v[i], v[j], v[k]); else tri(v[i], v[k], v[j]);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  g.computeVertexNormals();
+  return m.smooth ? toCreasedNormals(g, 0.6) : g;
 }
 
 /** Flat-shaded triangle soup from a list of [x, y, z] vertices (three per face). */

@@ -97,6 +97,8 @@ Coordinate system and units
 - A part's x, y, z is its geometric centre. A box of height 40 resting on the floor has y = 20.
 - Parts are boxes (width, height, depth), cylinders (diameter, height; the axis runs along Y unless rotated) and spheres (diameter). More part shapes are available when they fit better; each needs exactly the sizes listed and no others:
   ${PART_SHAPE_LIST}
+- Choose the ONE shape that is closest to each part before reaching for several: a ring is a torus or tube, a five-point emblem is a star, the curved face of a shield or button is a cap, a handle is a halftorus, a wheel is a cylinder or torus, a roof is a roof. Do not assemble a star, heart, gear, ring or arch out of boxes and pyramids when the shape exists.
+- Flat shapes (star, heart, shield, gear, polygons…) lie flat on the floor with their thickness along Y; set rotation_x = 90 to stand one upright facing the front.
 - Rotation is in degrees about X, Y, Z; rotation_z = 90 lays a cylinder along X, rotation_x = 90 lays it along Z.
 
 How to design

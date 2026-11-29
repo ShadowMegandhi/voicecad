@@ -2,6 +2,15 @@
 
 Updated 2026-11-28 ~9:00 pm EST.
 
+## Shape catalogue (branch `feat/star-shape`)
+
+- `shared/shapeKit.ts`: a solid is described as a flat outline with a thickness (`slab`), a cross-section with a length (`bar`), a profile turned about Y with an optional partial sweep (`turn`), or a mesh. `kitMesh()` turns any of them into polygons, centred and wound outward.
+- `shared/kitShapes.ts`: 70 shapes on top of it (flat outlines, structural profiles, turned solids, half/quarter cuts, polyhedra, spring). Adding one is a single entry; the registry-driven tests in `tests/shapes.test.ts` then cover it.
+- `star` is a hand-built primitive (web + Blender builder). The AI designer lists every shape and is told to pick the closest single shape.
+- Blender: the scene payload carries `build` + `extents` for catalogue shapes and `build_kit()` builds them. Its pure part `kit_mesh()` was compared with the website mesh for all 70 shapes outside Blender (same vertex and face counts, same volume). **Not run in Blender.**
+- Proportions that are not parameters (tube wall 12 %, frustum top 50 %, profile walls 20 %) are fixed and stated in each hint; shapes still take only width / height / depth / diameter.
+- `npm run check`: 747 tests pass.
+
 ## Regression fixes after the afternoon pushes (branch `fix/regressions-after-recent-pushes`)
 
 An audit of `d4be944..e990d88` found behaviour regressions that the tests did not catch. Fixed, features kept:
