@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { MATERIAL_PRESETS, TEXTURE_INFO, resolveLook, type ResolvedLook, type TextureName } from '../shared/materials';
+import { DEFAULT_LOOK, MATERIAL_PRESETS, TEXTURE_INFO, resolveLook, type ResolvedLook, type TextureName } from '../shared/materials';
 
 // ---------------------------------------------------------------- procedural detail tiles
 
@@ -210,13 +210,17 @@ export function withBoxUVs(source: THREE.BufferGeometry, tile: number, rotation 
  * Settings for a MeshPhysicalMaterial that draws this look. `key` changes whenever the shader itself must be
  * rebuilt (a map appears, glass is switched on…), so callers can remount the material on those changes only.
  */
-export function lookProps(look: ResolvedLook, thickness = 6) {
+export function lookProps(look: ResolvedLook) {
   const texture = look.texture ? detailTexture(look.texture) : null;
   const bump = look.texture ? TEXTURE_INFO[look.texture].bump : 0;
-  const glassy = look.transmissive && look.opacity < 1;
-  const fading = !look.transmissive && look.opacity < 1;
+  // Glass fades like every other see-through part, so the grid, shadows and previews behind it stay visible.
+  const fading = look.opacity < 1;
+  // Only finishes that need something to reflect take the studio reflections. A plain coloured part keeps the
+  // simple lit look it always had (the reflections would act as a second ambient light and flatten it).
+  const reflective = look.preset !== null || look.metalness > DEFAULT_LOOK.metalness || look.clearcoat > 0;
   return {
-    key: `${texture ? 't' : ''}${bump > 0 ? 'b' : ''}${glassy ? 'g' : ''}${fading ? 'f' : ''}${look.clearcoat > 0 ? 'c' : ''}`,
+    reflective,
+    key: `${texture ? 't' : ''}${bump > 0 ? 'b' : ''}${fading ? 'f' : ''}${look.clearcoat > 0 ? 'c' : ''}`,
     props: {
       color: look.color,
       map: texture,
@@ -228,16 +232,24 @@ export function lookProps(look: ResolvedLook, thickness = 6) {
       clearcoatRoughness: look.clearcoatRoughness,
       emissive: look.emissive > 0 ? look.color : '#000000',
       emissiveIntensity: look.emissive,
-      // Glass: light passes through and is blurred by roughness. Everything else simply fades.
-      transmission: glassy ? 1 - look.opacity : 0,
-      thickness: glassy ? thickness : 0,
-      ior: 1.45,
       transparent: fading,
       opacity: fading ? look.opacity : 1,
       depthWrite: !fading,
     },
   };
 }
+
+// The viewport's studio reflections, handed to the materials that need them (never set on the whole scene).
+let studioTexture: THREE.Texture | null = null;
+const studioWatchers = new Set<() => void>();
+export function setStudioTexture(texture: THREE.Texture | null) {
+  studioTexture = texture;
+  studioWatchers.forEach((f) => f());
+}
+export const useStudioTexture = () => useSyncExternalStore(
+  (f) => { studioWatchers.add(f); return () => { studioWatchers.delete(f); }; },
+  () => studioTexture,
+);
 
 /** Soft studio reflections, generated in the browser (no HDR download). Metals need something to reflect. */
 export function studioEnvironment(renderer: THREE.WebGLRenderer): { texture: THREE.Texture; dispose: () => void } {
@@ -301,7 +313,7 @@ function startThumbnails() {
   ];
   const work = () => {
     for (const { id, look } of queue.splice(0, 3)) {
-      const material = new THREE.MeshPhysicalMaterial(lookProps(look, 0.6).props);
+      const material = new THREE.MeshPhysicalMaterial(lookProps(look).props);
       ball.material = material;
       renderer.render(scene, camera);
       thumbs.set(id, renderer.domElement.toDataURL('image/png'));

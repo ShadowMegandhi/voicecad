@@ -633,6 +633,9 @@ def sync_object(col, existing, data, preview=False):
         set_color(obj, data["color"], CYAN)
     elif data.get("pendingDelete"):
         set_color(obj, data["color"], RED)
+    elif (data["shape"] == "import" and not data.get("material") and not (data.get("look") or {}).get("texture")
+          and (Imports.cache.get(data.get("meshId")) or (None, None, None))[2]):
+        assign_material(obj, vertex_color_material())  # a blended / painted model keeps its per-area colours
     elif isinstance(data.get("look"), dict) and (data.get("material") not in MATERIAL_PRESETS or data.get("appearance")):
         # A newer preset, or one the user adjusted: build it from the resolved surface VoiceCAD sent.
         assign_material(obj, look_material(obj, data["look"]))
@@ -746,6 +749,7 @@ def show_materials_in_viewports():
 class Link:
     viewport_done = False  # True once this connection has switched the 3D views to Material Preview
     url = DEFAULT_URL  # None while waiting (auto mode) for the browser to open a project
+    auto = False  # True when Blender connected by itself at start-up (nobody pressed Connect in this file)
     following = False  # True when started automatically / with a link code: follow the browser's open project
     last_follow = 0.0
     units_url = None  # the project whose scene units have been set up
@@ -1121,7 +1125,9 @@ def blend_parts(job, payload):
         trees = []
         for obj in parts:
             data = by_id.get(obj["voicecad_id"], {})
-            h = (data.get("color") or "#8fa3bf").lstrip("#")
+            sent = data.get("look") if isinstance(data.get("look"), dict) else {}
+            preset = MATERIAL_PRESETS.get(data.get("material")) or {}
+            h = (sent.get("color") or preset.get("color") or data.get("color") or "#8fa3bf").lstrip("#")
             rgb = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
             bm = bmesh.new()
             ev = obj.evaluated_get(deps)
@@ -1272,6 +1278,11 @@ def _apply_timer():
     payload = None
     while not Link.inbox.empty():
         payload = Link.inbox.get_nowait()  # only the newest scene matters
+    if payload is not None and Link.auto and bpy.data.filepath and bpy.data.collections.get(COLLECTION) is None:
+        # Connected by itself while the user has their own saved file open: leave that file alone (units,
+        # clipping, shading, objects) until they press Connect. New files and VoiceCAD files mirror at once.
+        Link.status = "Ready - press Connect to bring your project into this file"
+        payload = None
     if payload is not None:
         try:
             if Link.units_url != Link.url:  # first scene from this project: millimetres, and show its link
@@ -1338,6 +1349,7 @@ class VOICECAD_OT_connect(bpy.types.Operator):
     bl_description = "Mirror the VoiceCAD scene into this Blender scene (units are set to millimetres)"
 
     def execute(self, context):
+        Link.auto = False  # the user asked for this file to be used
         if LINK_CODE and site_root():
             # Paired with a browser: connect to whatever project it has open (falls back to the typed link).
             typed = effective_url(context.scene.voicecad_url)
@@ -1402,6 +1414,7 @@ def register():
 def _auto_start():
     if not Link.running:
         start(None, follow=True)
+        Link.auto = True
     return None  # run once
 
 

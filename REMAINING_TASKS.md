@@ -77,6 +77,8 @@ and resize already exist in `server/store.ts` (`groupMembers()` finds members by
 
 ## Verification still owed (no code needed)
 
+- After the regression fixes (2026-11-28 evening): run the add-on in Blender (auto-connect guard in a saved file, painted model colours, blend colours); ask the real AI designer for a picture-based design and a painted object and check part count and that no material is guessed; two project windows side by side on the hosted site.
+
 - Run Blender with the add-on and `scripts/verify-blender-bridge.py`; confirm cone, pyramid, wedge, ellipsoid.
 - Say a command through real VoiceOS against the hosted scene URL.
 - Run one AI request that takes longer than 60 s on the hosted site to confirm the 300 s limit in practice.

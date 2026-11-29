@@ -416,3 +416,23 @@ describe('typed appearance commands', () => {
     expect(typed('delete the selected objects').operation!.items).toHaveLength(2);
   });
 });
+
+describe('fixes after the material and blend pushes', () => {
+  it('a material keeps the colour the object already has; an uncoloured object takes the material colour', () => {
+    const s = scene();
+    s.execute({ type: 'color', target: 'a', color: 'red' }, M);
+    const red = named(s, 'a').color;
+    s.execute({ type: 'material', target: 'a', material: 'metal' }, M);
+    expect(named(s, 'a')).toMatchObject({ material: 'metal', color: red });
+    expect(resolveLook(named(s, 'a')).color).toBe(red);
+    s.execute({ type: 'material', target: 'b', material: 'oak' }, M);
+    const oak = named(s, 'b').color;
+    s.execute({ type: 'material', target: 'b', material: 'walnut' }, M);
+    expect(named(s, 'b').color).not.toBe(oak); // stock colour follows the material while it was never the object's own
+  });
+  it('a design cannot contain an "import" part with no model file', () => {
+    const s = new SceneStore();
+    const r = s.execute({ type: 'assembly', name: 'x', parts: [{ shape: 'import', width: 10, height: 10, depth: 10 }] } as Command, M);
+    expect(r.ok).toBe(false);
+  });
+});

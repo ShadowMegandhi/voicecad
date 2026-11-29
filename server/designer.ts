@@ -80,7 +80,7 @@ const DesignSchema = z.object({
     rotation_z: z.number(),
     color: z.string().nullable().describe('#rrggbb. With a reference picture: REQUIRED for every part — the colour of that area in the picture. Without a picture: the natural colour of the part if the user named one or it matters, else null.'),
     material: z.enum(['plastic', 'metal', 'wood', 'glass', 'rubber', 'concrete']).nullable().optional()
-      .describe('What the part is made of, when that is clear from the request, the picture or common sense (a desk top is wood, a chair leg metal, a window glass, a tyre rubber). Blender renders it with a real textured material. null when unknown, and for costumes, skin or fabric. Still give the colour: the material keeps it.'),
+      .describe('What the part is made of, when the user names it or the object is plainly made of it (a wooden desk top, a glass window pane, a rubber tyre). Blender renders it with a real textured material. null when unknown or when you are only guessing, for costumes, skin or fabric, and for anything PAINTED or brightly coloured (a red and blue shield, a yellow toy, a car body): metal and glass change how a colour is drawn, so a part whose colour matters gets its colour and no material. Still give the colour: the material keeps it.'),
   })),
   overall: z.object({ width: num, height: num, depth: num })
     .describe('Overall sizes the USER explicitly stated, converted to mm. null for any they did not state.'),
@@ -200,8 +200,10 @@ export async function design(
       + '2. Build THAT subject, not a generic object. Match its silhouette and proportions: measure parts against each other in the picture '
       + '(e.g. head about 1/7 of the height, legs about half) and keep those ratios.\n'
       + '3. Colours come from the picture. Give EVERY part the #rrggbb colour of that area in the picture. Never leave parts grey or default '
-      + 'when the picture shows a colour. Where an area has two colours (a red chest with blue sides), split it into separate parts so both colours appear.\n'
-      + '4. For this, detail beats simplicity: use as many parts as the likeness needs (20–40 is normal for a character, vehicle or detailed product). '
+      + 'when the picture shows a colour. Where an area has two colours (a red chest with blue sides), split it into separate parts so both colours appear. '
+      + 'Leave material null unless the user names a material, so the picture\'s colours are shown unchanged.\n'
+      + '4. For this, detail beats simplicity: use more parts than usual where the likeness needs them (typically 12–25 for a character, vehicle or detailed product; '
+      + 'the engine rejects more than 40, and a few well-proportioned parts read better than many small overlapping ones). '
       + 'Use spheres, ellipsoids, capsules, cones and rotated parts for rounded or organic forms rather than only boxes. Add the features that make '
       + 'it recognisable (eyes, emblem, belt, wheels, handles…) as small coloured parts placed on the surface.\n'
       + '5. Sizes the user states always win. If they gave no size, choose a sensible overall size for that kind of thing and say so. '

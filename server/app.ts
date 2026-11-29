@@ -173,9 +173,10 @@ export function createApp(store = new SceneStore(), opts: { complete?: Complete;
       && /^(please )?(create|make|build|design|add|i want|i need|give me)\b/i.test(stripPolite(normalize(text)))
       && /^(No object named|The scene is empty)/.test(store.check(parsed.command) ?? '');
     // With a reference picture attached, "make a desk like this" / "build what's in the picture" is a job for the
-    // AI designer (which sees the picture), not the deterministic desk/table template.
+    // AI designer (which sees the picture), not the deterministic desk/table template. A bare "make it" /
+    // "design this" counts only as the whole sentence: "make it red" and "make it 90 mm" stay ordinary edits.
     const fromPicture = store.getState().reference !== null
-      && /\b(like (this|that|it|the (picture|photo|image|reference))|in the (picture|photo|image|reference)|from the (picture|photo|image|reference)|based on the (picture|photo|image|reference)|this (picture|photo|image)|the reference)\b|^(please )?(design|make|build|create|model|draw|generate)( me)? (this|that|it)\b/i.test(text);
+      && /\b(like (this|that|it|the (picture|photo|image|reference))|in the (picture|photo|image|reference)|from the (picture|photo|image|reference)|based on the (picture|photo|image|reference)|this (picture|photo|image)|the reference)\b|^(please )?(design|make|build|create|model|draw|generate)( me)? (this|that|it)( for me)?( please)?[.!]?$/i.test(text.trim());
     if (complete && text && (fromPicture || (parsed.kind === 'error' && parsed.unknown) || unknownShape || noSuchObject)) {
       return send(res, await designWithAi(text, meta));
     }

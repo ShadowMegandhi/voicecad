@@ -1,7 +1,7 @@
 // Authoritative scene store + command engine.
 // Every mutation — voice (MCP), typed text or manual UI — goes through execute()/confirm().
 import * as THREE from 'three';
-import { shapeDef } from '../shared/shapes';
+import { CREATABLE_SHAPES, shapeDef } from '../shared/shapes';
 import { DEFAULT_COLOR, parseColor } from '../shared/colors';
 import { MATERIAL_PRESETS, cleanAppearance, materialPreset, parseMaterial, resolveLook } from '../shared/materials';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
@@ -195,10 +195,10 @@ export class SceneStore {
   requestBlend(target: string | undefined, detail = 1): BlendJob {
     if (this.pending) throw new CadError('Confirm or cancel the pending change first.');
     if (!this.blenderStatus().connected) throw new CadError('Blending is done by Blender. Connect Blender first (Connect in the status bar).');
-    const selected = this.objects.filter((o) => (this.selectedIds ?? []).includes(o.id));
+    const shown = this.selection();
     const members = target?.trim()
       ? this.groupMembers(target) ?? [this.resolve(target)]
-      : selected.length ? selected : this.objects.filter((o) => o.id === this.selectedId);
+      : this.objects.filter((o) => shown.includes(o.id));
     if (members.length === 0) throw new CadError('Say what to blend, e.g. "blend the robot", or select the parts first.');
     if (!Number.isFinite(detail) || detail < 0.5 || detail > 2) throw new CadError('Detail must be between 0.5 and 2.');
     const name = members.length === 1 ? members[0].name : members[0].group && members.every((m) => m.group === members[0].group) ? members[0].group! : `${members.length} parts`;
@@ -784,7 +784,7 @@ export class SceneStore {
           const label = p.name?.trim() || `part ${i + 1}`;
           try {
             const shape = String(p.shape ?? '').trim().toLowerCase() as Shape;
-            if (!SHAPES.includes(shape)) throw new CadError(`Unsupported shape "${p.shape}". Supported shapes: ${SHAPES.join(', ')}.`);
+            if (!(CREATABLE_SHAPES as string[]).includes(shape)) throw new CadError(`Unsupported shape "${p.shape}". Supported shapes: ${CREATABLE_SHAPES.join(', ')}.`);
             const dimensions = this.resolveDims(shape, { ...p, unit: cmd.unit });
             const color = p.color === undefined ? DEFAULT_COLOR : parseColor(p.color);
             if (!color) throw new CadError(`Unsupported colour "${p.color}".`);
@@ -1356,7 +1356,16 @@ export class SceneStore {
           change = (o) => {
             const next: CadObject = { ...o };
             if (picked === 'default') { delete next.material; delete next.appearance; }
-            else if (picked) { next.material = picked; next.color = materialPreset(picked)!.color; next.appearance = {}; }
+            else if (picked) {
+              // A material keeps the object's own colour (red metal stays red). Only an object still wearing the
+              // default colour, or the stock colour of its previous material, takes the new material's colour.
+              const worn = materialPreset(o.material);
+              const own = o.color.toLowerCase();
+              const hasOwn = own !== DEFAULT_COLOR.toLowerCase() && !(worn && own === worn.color.toLowerCase());
+              next.material = picked;
+              if (!hasOwn) next.color = materialPreset(picked)!.color;
+              next.appearance = {};
+            }
             const preset = materialPreset(next.material);
             if (reset) {
               if (preset) { next.color = preset.color; next.appearance = {}; } else delete next.appearance;
@@ -1411,7 +1420,9 @@ export class SceneStore {
       if (cmd.type === 'table' || cmd.type === 'assembly' || cmd.type === 'path') this.nextObject += op.items!.length;
 
       // Designs made of parts include sizes the user did not state, so they always need confirmation.
-      const immediate = !this.precisionMode && op.kind !== 'delete' && op.kind !== 'reset' && !(op.kind === 'create' && op.items);
+      const immediate = !this.precisionMode && op.kind !== 'delete' && op.kind !== 'reset' && !(op.kind === 'create' && op.items)
+        // A blended mesh replaces the original parts, so it waits for confirmation like a delete does.
+        && !(op.kind === 'create' && op.after?.replaces?.length);
       if (this.pending) this.setHistoryStatus(this.pendingHistoryId, 'replaced', `Replaced by ${op.id}`);
       const replaced = this.pending !== null;
       const historyText = meta.typedText ?? meta.relayedText ?? op.interpreted;

@@ -61,3 +61,22 @@ describe('reference picture', () => {
     expect(new SceneStore().load(s.serialize()).getState().reference).toMatchObject({ name: 'a.png', width: 2 });
   });
 });
+
+describe('reference picture does not take over ordinary edits', () => {
+  it('"make it red" / "make it 50 mm tall" still edit the selected object; a bare "make it" goes to the designer', async () => {
+    const { store, seen, post, close } = await setup();
+    try {
+      await post('/api/reference', { name: 'p.png', dataUrl: `data:image/png;base64,${PNG}`, width: 1, height: 1 });
+      store.execute({ type: 'create', shape: 'box', name: 'plate', width: 80, height: 10, depth: 50 }, { source: 'manual' });
+      store.confirm({ source: 'manual' });
+      for (const text of ['make it red', 'make it 50 mm tall', 'make it bigger', 'make this green']) {
+        await post('/api/text', { text });
+        store.cancel({ source: 'manual' });
+      }
+      expect(seen).toHaveLength(0);
+      await post('/api/text', { text: 'make it' });
+      await post('/api/text', { text: 'design this please' });
+      expect(seen).toHaveLength(2);
+    } finally { close(); }
+  });
+});

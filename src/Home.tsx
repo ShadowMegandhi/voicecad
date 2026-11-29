@@ -356,7 +356,7 @@ function ConnectInfo() {
       <div className="home-setup">
         <div>
           <strong>Set up once — works for every project</strong>
-          <ToolsStatus />
+          <ToolsStatus relaxed />
           <p>VoiceOS: open <b>App Store</b>, paste this link into <b>Build anything</b> and click Generate.</p>
           <div className="home-open-link">
             <input readOnly value={voiceOsLink()} aria-label="Your VoiceOS link" onFocus={(e) => e.currentTarget.select()} />
