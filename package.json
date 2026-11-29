@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "VoiceCAD — voice-controlled parametric CAD with PrecisionGuard verification, driven by VoiceOS over MCP.",
+  "description": "VoiceCAD \u2014 voice-controlled parametric CAD with PrecisionGuard verification, driven by VoiceOS over MCP.",
   "scripts": {
     "dev": "tsx --env-file-if-exists=.env server/index.ts",
     "build": "vite build",
@@ -12,7 +12,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "mcp:command": "node scripts/print-mcp-command.mjs",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "sculpt:eval": "tsx --env-file-if-exists=.env scripts/sculpt-eval.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

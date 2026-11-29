@@ -1,0 +1,29 @@
+[
+  { "id": "phone-stand", "kind": "functional", "multiview": true, "prompt": "angled phone stand with a front lip and a cable slot, chunky, flat base" },
+  { "id": "dragon-phone-stand", "kind": "functional", "multiview": true, "prompt": "phone stand shaped like a seated dragon holding the phone in its claws, folded wings, flat base" },
+  { "id": "skull-planter", "kind": "functional", "multiview": false, "prompt": "low-poly skull planter with open top, flat base" },
+  { "id": "headphone-stand", "kind": "functional", "multiview": true, "prompt": "headphone stand with a curved top rest and a weighted round base, smooth modern style" },
+  { "id": "pen-holder", "kind": "functional", "multiview": false, "prompt": "hexagonal pen holder cup with honeycomb pattern walls, flat base" },
+  { "id": "bookend", "kind": "functional", "multiview": false, "prompt": "bookend shaped like a mountain range, solid, flat base and flat back" },
+  { "id": "cable-organizer", "kind": "functional", "multiview": false, "prompt": "desk cable organizer block with five rounded slots on top, chunky, flat base" },
+  { "id": "vase", "kind": "functional", "multiview": false, "prompt": "twisted spiral vase with open top, geometric style, flat base" },
+
+  { "id": "corgi", "kind": "figurine", "multiview": true, "prompt": "sitting corgi with pointed ears, stylized figurine" },
+  { "id": "dragon", "kind": "figurine", "multiview": true, "prompt": "dragon sculpture with folded wings, seated pose, thick tail, detailed scales" },
+  { "id": "owl", "kind": "figurine", "multiview": true, "prompt": "owl figurine perched on a short stump, large round eyes, stylized" },
+  { "id": "octopus", "kind": "figurine", "multiview": false, "prompt": "octopus with curled tentacles, one arm raised, organic style" },
+  { "id": "knight", "kind": "figurine", "multiview": true, "prompt": "armored knight miniature standing with shield at side, chunky proportions, round base" },
+  { "id": "robot", "kind": "figurine", "multiview": true, "prompt": "friendly boxy toy robot standing, antenna on head, thick arms and legs, stylized" },
+  { "id": "mushroom-house", "kind": "figurine", "multiview": false, "prompt": "mushroom house with a round door and two small windows, stylized" },
+  { "id": "fox", "kind": "figurine", "multiview": false, "prompt": "low-poly fox sitting, bushy tail wrapped around its feet" },
+
+  { "id": "go-kart", "kind": "hard-surface", "multiview": true, "prompt": "small off-road go-kart with roll cage, knobby tires, and exposed engine" },
+  { "id": "spaceship", "kind": "hard-surface", "multiview": true, "prompt": "compact cargo spaceship with two side engines and a rounded cockpit, landing skids, chunky" },
+  { "id": "treasure-chest", "kind": "hard-surface", "multiview": true, "prompt": "miniature treasure chest, closed lid, rivets on the sides" },
+  { "id": "lighthouse", "kind": "hard-surface", "multiview": false, "prompt": "lighthouse on a small rocky base, lantern room with railing, stylized" },
+
+  { "id": "bad-lettering", "kind": "known-hard", "multiview": false, "prompt": "desk sign that says HELLO in raised letters" },
+  { "id": "bad-thin-wings", "kind": "known-hard", "multiview": false, "prompt": "dragonfly with thin transparent wings spread wide, realistic" },
+  { "id": "bad-exact-gear", "kind": "known-hard", "multiview": false, "prompt": "spur gear with exactly 20 teeth and a round centre bore" },
+  { "id": "bad-scene", "kind": "known-hard", "multiview": false, "prompt": "dragon on a stone pedestal breathing fire, dramatic lighting, misty mountain background" }
+]
