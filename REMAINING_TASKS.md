@@ -63,6 +63,13 @@ and resize already exist in `server/store.ts` (`groupMembers()` finds members by
 | P3 Texture images in Blender / GLB | Not started | Would need the tiles uploaded to Blender as images; today Blender uses its own procedural stand-ins. |
 | Live marquee screenshot | Not captured | The screenshot tool blurs the window, which (correctly) cancels the drag. |
 
+## Sculpt lane — detailed AI-generated models (planned, Phase 0 in progress)
+
+Full plan: [`docs/SCULPT-PLAN.md`](docs/SCULPT-PLAN.md). A second way to make models, next to the exact one:
+prompt → approved concept picture → hosted image-to-3D service → mesh that enters the scene as an `import`
+object (exact overall size, materials, grouping; precise cuts later). First step is a measured comparison of
+providers (`scripts/sculpt-eval.mts`, branch `feat/sculpt-eval`); nothing user-facing is built yet.
+
 ## Not started — designed, not built
 
 | Task | Design | Acceptance |
