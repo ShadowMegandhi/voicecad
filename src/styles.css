@@ -308,6 +308,21 @@ input[type='color'] { width: 28px; height: 22px; padding: 0; border: 1px solid v
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); transition: border-color var(--ease);
 }
 .cmd:focus-within { border-color: var(--select); }
+/* What happened to the last thing you sent: on its way, being worked on, done, or refused. */
+.cmd-status {
+  display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; padding: 7px 12px;
+  background: rgba(28, 32, 38, 0.94); border: 1px solid var(--line-strong); border-radius: 8px;
+  font-size: var(--fs-sm); line-height: 1.4; color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.cmd-status-dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--muted); }
+.cmd-status.busy { border-color: rgba(242, 169, 59, 0.5); }
+.cmd-status.busy .cmd-status-dot { background: var(--warn); animation: cmd-pulse 0.9s ease-in-out infinite alternate; }
+.cmd-status.ok { border-color: #2f9e6e; }
+.cmd-status.ok .cmd-status-dot { background: #3ecf8e; }
+.cmd-status.error { border-color: rgba(244, 63, 94, 0.6); }
+.cmd-status.error .cmd-status-dot { background: #f43f5e; }
+@keyframes cmd-pulse { from { opacity: 1; } to { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .cmd-status.busy .cmd-status-dot { animation: none; } }
 .cmd-label { display: inline-flex; align-items: center; color: var(--muted); flex: none; }
 .cmd input { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: none; font-size: var(--fs); }
 .cmd input::placeholder { color: var(--faint); }

@@ -1,5 +1,5 @@
 // Home page of the hosted site ("/"): start a new project, reopen ones saved in this browser, or open a shared link.
-import { ArrowRight, Box, FileUp, Link2, Mic, Pencil, Plus, Trash2, Wand2 } from 'lucide-react';
+import { ArrowRight, Box, Download, FileUp, Link2, Mic, Palette, Pencil, Plus, ShieldCheck, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MODEL_ACCEPT, fileKind, parseModel, uploadModel, uploadProjectFile } from './importModel';
 import {
@@ -52,6 +52,7 @@ export default function Home() {
         <OpenShared />
         <OpenFile onCreated={setProjects} />
         <ConnectInfo />
+        <HowItWorks />
       </main>
     </div>
   );
@@ -348,8 +349,8 @@ function ConnectInfo() {
         <div className="home-tool">
           <div className="home-tool-icon"><Wand2 size={16} /></div>
           <div>
-            <strong>Blender</strong>
-            <p>Does the finishing work: materials, rounded edges, smoothing and exports, then sends the results back to your project.</p>
+            <strong>Blender <span className="home-optional">optional</span></strong>
+            <p>Only if you want your model inside Blender too. While it is open it mirrors your project and adds rounded edges, smoothing and GLB / FBX / OBJ export.</p>
           </div>
         </div>
       </div>
@@ -362,11 +363,87 @@ function ConnectInfo() {
             <input readOnly value={voiceOsLink()} aria-label="Your VoiceOS link" onFocus={(e) => e.currentTarget.select()} />
             <button type="button" className="btn" onClick={() => { void navigator.clipboard?.writeText(voiceOsLink()).then(() => setCopied(true)).catch(() => undefined); }}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
-          <p>Blender: download the add-on, then in Blender choose <b>Edit → Preferences → Add-ons → Install from Disk</b> and tick it. It connects by itself.</p>
+          <p>Blender (optional): download the add-on, then in Blender choose <b>Edit → Preferences → Add-ons → Install from Disk</b> and tick it. It connects by itself.</p>
           <a className="btn" href={addonLink()} download="voicecad_bridge.py">Download Blender add-on</a>
         </div>
       </div>
       <p className="home-note">Both follow whichever project you have open in this browser. Inside a project, <strong>Connect</strong> shows the same links and whether each tool is linked.</p>
+    </section>
+  );
+}
+
+const STEPS = [
+  {
+    icon: Mic,
+    title: 'Say it',
+    body: 'Talk instead of typing. With VoiceOS set up, hold your Agent Mode keys and say what you want: "add a 40 mm cube", "make me a desk lamp". No microphone handy? Type the same words into the command box.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Check it',
+    body: 'Nothing changes behind your back. Every request appears as a preview with its sizes. Press Confirm to keep it, or Cancel to drop it.',
+  },
+  {
+    icon: Palette,
+    title: 'Finish it',
+    body: 'Give each part a colour and a material: wood, metal, glass and more. This happens right here on the website, with nothing else open.',
+  },
+  {
+    icon: Download,
+    title: 'Take it with you',
+    body: 'Download the model for 3D printing, or save the project file. Your project also stays saved online, so its link opens it on any computer.',
+  },
+] as const;
+
+const PIECES = [
+  {
+    name: 'This website',
+    role: 'Where your project lives.',
+    body: 'It is saved online as you work. Everything else on this list is a helper that talks to it.',
+  },
+  {
+    name: 'VoiceOS',
+    role: 'Your voice.',
+    body: 'You paste one link into it, once. After that it sends what you say to whichever project you have open. It only makes contact when you speak, so there is no live connection to drop.',
+  },
+  {
+    name: 'AI designer',
+    role: 'Built in.',
+    body: 'Ask for a whole object ("make me a chair about 90 cm tall") and it drafts the parts for you to confirm. Nothing to set up.',
+  },
+  {
+    name: 'Blender',
+    role: 'Optional.',
+    body: 'A free 3D program on your own computer. With the add-on installed it shows a live copy of your project, and adds rounded edges, smoothing and extra export formats. It only helps while it is open, and you can leave it closed.',
+  },
+] as const;
+
+/** The tutorial at the bottom of the home page: what you do, and how the pieces fit together. */
+function HowItWorks() {
+  return (
+    <section className="home-section">
+      <h2>How it works</h2>
+      <ol className="home-steps">
+        {STEPS.map(({ icon: Icon, title, body }, i) => (
+          <li key={title} className="home-step">
+            <div className="home-step-head">
+              <span className="home-step-num">{i + 1}</span>
+              <Icon size={16} aria-hidden="true" />
+              <strong>{title}</strong>
+            </div>
+            <p>{body}</p>
+          </li>
+        ))}
+      </ol>
+      <h3 className="home-subhead">How the pieces connect</h3>
+      <ul className="home-pieces">
+        {PIECES.map((p) => (
+          <li key={p.name} className="home-piece">
+            <strong>{p.name} <span>{p.role}</span></strong>
+            <p>{p.body}</p>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
