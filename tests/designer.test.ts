@@ -3,7 +3,7 @@
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../server/app';
-import type { Complete, Design } from '../server/designer';
+import { type Complete, type Design, toCommand } from '../server/designer';
 import { SceneStore } from '../server/store';
 import type { CommandResult } from '../shared/types';
 
@@ -81,5 +81,24 @@ describe('AI designer', () => {
     expect((await s.post('/api/design', { text: 'a chair' })).message).toMatch(/AI designer is off/);
     expect((await s.post('/api/text', { text: 'make me a chair' })).message).toMatch(/Unsupported shape "chair"/);
     s.close();
+  });
+});
+
+describe('assumed materials on painted designs', () => {
+  const part = (name: string, color: string, material: 'metal' | 'wood' | null) => ({
+    name, shape: 'box', width: 10, height: 10, depth: 10, diameter: null, x: 0, y: 5, z: 0, rotation_x: 0, rotation_y: 0, rotation_z: 0, color, material,
+  });
+  const draft = (parts: ReturnType<typeof part>[]) => ({
+    status: 'design' as const, clarification: '', name: 'thing', parts, overall: { width: null, height: null, depth: null }, assumptions: [],
+  });
+  const materials = (c: ReturnType<typeof toCommand>) => (c as { parts: { material?: string }[] }).parts.map((p) => p.material);
+  it('a red, white and blue shield does not become metal unless the user asked for metal', () => {
+    const shield = draft([part('red ring', '#b22234', 'metal'), part('white ring', '#f2f2f2', 'metal'), part('blue centre', '#1c3f94', 'metal')]);
+    expect(materials(toCommand(shield, 'design a Captain America shield'))).toEqual([undefined, undefined, undefined]);
+    expect(materials(toCommand(shield, 'design a metal Captain America shield'))).toEqual(['metal', 'metal', 'metal']);
+  });
+  it('grey metal legs and a wooden top keep their materials', () => {
+    const desk = draft([part('top', '#a0703f', 'wood'), part('leg', '#8e949c', 'metal')]);
+    expect(materials(toCommand(desk, 'make me a desk'))).toEqual(['wood', 'metal']);
   });
 });
