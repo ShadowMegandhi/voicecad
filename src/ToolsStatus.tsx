@@ -12,14 +12,13 @@ interface ToolsSeen {
 
 /** Blender checks in every few seconds while it runs; older than this means it is closed or disconnected. */
 const BLENDER_LIVE_S = 25;
-/** VoiceOS only makes contact when it is added or a command is spoken; after this long the check mark is stale. */
-const VOICEOS_LIVE_S = 30 * 60;
 
 const ago = (s: number) => (s < 60 ? `${Math.max(1, s)} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`);
 
-function useToolsSeen(relaxed: boolean): ToolsSeen | 'loading' | 'offline' {
+export function useToolsSeen(relaxed: boolean, enabled = true): ToolsSeen | 'loading' | 'offline' {
   const [seen, setSeen] = useState<ToolsSeen | 'loading' | 'offline'>('loading');
   useEffect(() => {
+    if (!enabled) return; // the local app has no tools link to ask about
     let live = true;
     const load = () => {
       if (document.visibilityState !== 'visible') return;
@@ -34,7 +33,7 @@ function useToolsSeen(relaxed: boolean): ToolsSeen | 'loading' | 'offline' {
     const slow = relaxed ? setTimeout(() => { clearInterval(timer); timer = setInterval(load, 30_000); }, 60_000) : undefined;
     document.addEventListener('visibilitychange', load);
     return () => { live = false; clearInterval(timer); clearTimeout(slow); document.removeEventListener('visibilitychange', load); };
-  }, [relaxed]);
+  }, [relaxed, enabled]);
   return seen;
 }
 
@@ -56,15 +55,14 @@ export function ToolsStatus({ relaxed = false }: { relaxed?: boolean }) {
   return (
     <div className="tool-status-list" role="status" aria-live="polite">
       {v === null
-        ? <Row state="no" title="VoiceOS: not connected yet" detail="paste the link into VoiceOS (step below). This turns into a check mark as soon as VoiceOS reaches VoiceCAD." />
-        : v <= VOICEOS_LIVE_S
-          ? <Row state="ok" title="VoiceOS: connected" detail={`it last reached VoiceCAD ${ago(v)}. (VoiceOS only makes contact when you add it or speak a command.)`} />
-          : <Row state="was" title="VoiceOS: not checked lately" detail={`it last reached VoiceCAD ${ago(v)}. Speak a command to check it is still connected.`} />}
+        ? <Row state="no" title="VoiceOS: not set up yet" detail="paste the link into VoiceOS (step below). This turns into a check mark as soon as VoiceOS reaches VoiceCAD." />
+        // VoiceOS is a saved link, not a live line: it stays set up while idle and only makes contact when you speak.
+        : <Row state="ok" title="VoiceOS: set up" detail={`it last reached VoiceCAD ${ago(v)}. It only makes contact when you speak a command, so a long gap here is normal.`} />}
       {b === null
-        ? <Row state="no" title="Blender: not connected yet" detail="install the add-on (step below). This turns into a check mark a few seconds after Blender starts." />
+        ? <Row state="no" title="Blender (optional): not set up" detail="only needed if you want your model inside Blender too. Install the add-on (step below) and this turns into a check mark." />
         : b <= BLENDER_LIVE_S
           ? <Row state="ok" title={`Blender ${blenderVersion ?? ''}: connected`.replace('  ', ' ')} detail="it is running and follows the project you open." />
-          : <Row state="was" title="Blender: not running" detail={`the add-on is installed (last seen ${ago(b)}), but Blender is closed or disconnected. Start Blender and it reconnects by itself.`} />}
+          : <Row state="no" title="Blender (optional): closed" detail={`the add-on is installed (last seen ${ago(b)}). Nothing is wrong: start Blender whenever you want it and it reconnects by itself.`} />}
     </div>
   );
 }

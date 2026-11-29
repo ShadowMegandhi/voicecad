@@ -9,8 +9,10 @@ import { BLENDER_EXPORT_FORMATS } from '../shared/types';
 import { API_BASE, api, apiUrl, download, useScene } from './api';
 import { currentProjectId, renameProject, upsertProject } from './projects';
 import { ConnectPanel } from './ConnectPanel';
+import { useToolsSeen } from './ToolsStatus';
 import { useAnnounceProject } from './toolsLink';
 import { ReferenceImage } from './ReferenceImage';
+import { commandStatus, type SentCommand } from './commandStatus';
 import { LeaveDialog } from './LeaveDialog';
 import { GuardPanel, History, Inspector, ObjectTree } from './Panels';
 import { DrawPanel, type DrawState, addPoint, drawPoints, newDraw } from './Draw';
@@ -393,14 +395,44 @@ export default function App() {
 }
 
 function CommandBar({ text, setText, inputRef }: { text: string; setText: (t: string) => void; inputRef: React.RefObject<HTMLInputElement | null> }) {
+  // What was last sent and what came of it, shown above the box so it is always clear whether a request went through.
+  const [sent, setSent] = useState<SentCommand | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const waiting = sent !== null && !sent.done;
+  const status = commandStatus(sent, now);
+  const showing = status !== null;
+  useEffect(() => {
+    if (!showing) return;
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [showing]);
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!text.trim()) return;
-    void api.text(text);
+    const wanted = text.trim();
+    if (!wanted || waiting) return;
+    const at = Date.now();
+    setNow(at);
+    setSent({ text: wanted, at });
     setText('');
+    void api.text(wanted)
+      .catch((err: unknown) => ({ ok: false, outcome: 'none' as const, message: err instanceof Error ? `Could not reach the server (${err.message}). Check your internet connection.` : 'Could not reach the server.' }))
+      .then((r) => {
+        setSent((cur) => (cur?.at === at ? { ...cur, done: { ok: r.ok, outcome: r.outcome, message: r.message, at: Date.now() } } : cur));
+        setNow(Date.now());
+        // A refused request goes back into the box (unless something new was typed) so it can be fixed, not retyped.
+        if (!r.ok && !inputRef.current?.value) setText(wanted);
+      });
   };
   return (
-    <form className="cmd" onSubmit={submit}>
+    <>
+    {status && (
+      <div className={`cmd-status ${status.tone}`} role="status" aria-live="polite">
+        <span className="cmd-status-dot" aria-hidden="true" />
+        <span>{status.text}</span>
+      </div>
+    )}
+    <form className="cmd" onSubmit={submit} aria-busy={waiting}>
       <span className="cmd-label" title="Typed commands use a small deterministic parser. Spoken commands arrive from VoiceOS as MCP tool calls.">
         <TerminalSquare size={15} />
       </span>
@@ -413,8 +445,9 @@ function CommandBar({ text, setText, inputRef }: { text: string; setText: (t: st
         spellCheck={false}
       />
       <span className="kbd" aria-hidden="true">Enter</span>
-      <button className="btn" type="submit" aria-label="Send command"><CornerDownLeft size={14} /> <span className="lbl">Send</span></button>
+      <button className="btn" type="submit" aria-label="Send command" disabled={waiting}><CornerDownLeft size={14} /> <span className="lbl">{waiting ? 'Sending…' : 'Send'}</span></button>
     </form>
+    </>
   );
 }
 
@@ -430,30 +463,36 @@ function IntegrationStatus({ mcp, blender, ai, revision, live, onConnect }: { mc
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
-  const tone = mcp.processAlive ? 'ok' : mcp.toolCalls > 0 || mcp.lastHeartbeatAt ? 'warn' : 'off';
+  // On the website VoiceOS is a saved link (set up once for every project) that only makes contact when a command
+  // is spoken. Silence is not a lost connection, so once it has ever reached this browser's link it shows as set up.
+  const tools = useToolsSeen(true, Boolean(API_BASE));
+  const voiceSetUp = typeof tools === 'object' && tools.voiceosAge !== null;
+  const voiceOk = mcp.processAlive || voiceSetUp;
+  const tone = voiceOk ? 'ok' : mcp.toolCalls > 0 || mcp.lastHeartbeatAt ? 'warn' : 'off';
   const headline = mcp.processAlive
-    ? `VoiceOS MCP connected${mcp.clientName ? ` (${mcp.clientName})` : ''}`
-    : mcp.lastHeartbeatAt
-      ? 'MCP server process stopped'
-      : 'VoiceOS MCP not detected';
+    ? `VoiceOS connected${mcp.clientName ? ` (${mcp.clientName})` : ''}`
+    : voiceSetUp
+      ? 'VoiceOS set up'
+      : mcp.lastHeartbeatAt
+        ? 'MCP server process stopped'
+        : 'VoiceOS not set up';
   const detail = mcp.lastToolAt
     ? `${mcp.toolCalls} tool call${mcp.toolCalls === 1 ? '' : 's'} · last: ${mcp.lastTool} ${ago(mcp.lastToolAt, now)}`
-    : mcp.processAlive ? 'no tool calls yet' : 'click to connect';
-  const allLinked = mcp.processAlive && blender.connected;
+    : voiceOk ? 'speak a command to use it' : 'click to connect';
   return (
     <div className="status-bar" title={`${headline} · ${detail} · Backend ${live ? 'live' : 'reconnecting…'}`}>
-      {!allLinked && <button className="btn primary connect-btn" type="button" onClick={onConnect}>Connect</button>}
+      {!voiceOk && <button className="btn primary connect-btn" type="button" onClick={onConnect}>Connect</button>}
       <button type="button" className="status-link" onClick={onConnect} title="How to connect VoiceOS to this scene">
         <span className={`dot ${tone}`} />
         <span className="status-text"><b>{headline}</b><span className="detail"> · {detail}</span></span>
       </button>
       <span className="divider" />
       <button type="button" className="status-link" onClick={onConnect} title="Driven by the VoiceCAD add-on polling from inside Blender. Click to connect.">
-        <span className={`dot ${blender.connected ? 'ok' : blender.lastSeenAt ? 'warn' : 'off'}`} />
+        <span className={`dot ${blender.connected ? 'ok' : 'off'}`} />
         <span className="status-text">
           {blender.connected
             ? <><b>Blender {blender.version ?? ''} linked</b> · {blender.appliedRevision === revision ? 'in sync' : 'syncing…'}</>
-            : blender.lastSeenAt ? 'Blender link lost' : 'Blender not linked'}
+            : blender.lastSeenAt ? 'Blender closed (optional)' : 'Blender not linked (optional)'}
         </span>
       </button>
       <span className="divider" />

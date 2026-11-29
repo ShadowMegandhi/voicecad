@@ -9,6 +9,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import blenderAddon from '../blender/voicecad_bridge.py'; // bundled as text (scripts/build-vercel.mjs)
 import { createVoicecadMcp } from '../mcp/tools';
 import { bakeAddon, createApp } from './app';
+import { LockBusy, createLock, memoryKv, redisKv, type Kv } from './kv';
 import { SceneStore, type StoreEvent } from './store';
 
 const URL_CLIENT = 'voiceos (url)';
@@ -18,59 +19,16 @@ const URL_LINK_MS = 30 * 60_000;
 const SESSION_RE = /^[a-z0-9]{6,32}$/;
 const SCENE_TTL_S = 60 * 60 * 24 * 365; // projects are kept for a year after their last change
 const LOCK_MS = 30_000;
+const LOCK_REFRESH_MS = 10_000;
 const LOCK_WAIT_MS = 28_000;
+/** Blender asks about once a second; it must never queue behind a long job, or it shows up as "link lost". */
+const BLENDER_POLL_WAIT_MS = 1500;
+/** Recording "VoiceOS made contact" is a nicety; a spoken command must not fail because it could not be saved. */
+const HEARTBEAT_WAIT_MS = 1500;
 const EVENTS_POLL_MS = 700;
 const EVENTS_MAX_MS = 55_000; // close before the function limit; EventSource reconnects by itself
 
-// ---------- storage: Upstash Redis over REST when configured, else this instance's memory ----------
-
-interface Kv {
-  readonly persistent: boolean;
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string, ttlS: number): Promise<void>;
-  setNx(key: string, value: string, ttlMs: number): Promise<boolean>;
-  del(key: string): Promise<void>;
-}
-
-function redisKv(url: string, token: string): Kv {
-  const call = async (...cmd: (string | number)[]) => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(cmd),
-    });
-    const body = (await res.json()) as { result?: unknown; error?: string };
-    if (!res.ok || body.error) throw new Error(`Redis ${cmd[0]} failed: ${body.error ?? res.status}`);
-    return body.result;
-  };
-  return {
-    persistent: true,
-    get: async (k) => ((await call('GET', k)) as string | null) ?? null,
-    set: async (k, v, ttl) => { await call('SET', k, v, 'EX', ttl); },
-    setNx: async (k, v, ttl) => (await call('SET', k, v, 'NX', 'PX', ttl)) === 'OK',
-    del: async (k) => { await call('DEL', k); },
-  };
-}
-
-function memoryKv(): Kv {
-  const m = new Map<string, { v: string; until: number }>();
-  const live = (k: string) => {
-    const e = m.get(k);
-    if (e && e.until < Date.now()) m.delete(k);
-    return m.get(k) ?? null;
-  };
-  return {
-    persistent: false,
-    get: async (k) => live(k)?.v ?? null,
-    set: async (k, v, ttl) => { m.set(k, { v, until: Date.now() + ttl * 1000 }); },
-    setNx: async (k, v, ttl) => {
-      if (live(k)) return false;
-      m.set(k, { v, until: Date.now() + ttl });
-      return true;
-    },
-    del: async (k) => { m.delete(k); },
-  };
-}
+// ---------- storage: Upstash Redis over REST when configured, else this instance's memory (server/kv.ts) ----------
 
 const REDIS_URL = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
 const REDIS_TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
@@ -95,22 +53,15 @@ const sceneKey = (sid: string) => `voicecad:scene:${sid}`;
 const noticeKey = (sid: string) => `voicecad:notices:${sid}`;
 const NOTICE_TTL_S = 60;
 type SavedNotice = { at: number; n: StoreEvent };
-const lockKey = (sid: string) => `voicecad:lock:${sid}`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// The holder renews its lock while it works, so a long AI design keeps the project to itself until it has saved.
+const withLock = createLock(kv, { ttlMs: LOCK_MS, refreshMs: LOCK_REFRESH_MS, pollMs: 80 });
 
-async function withLock<T>(sid: string, fn: () => Promise<T>): Promise<T> {
-  const token = randomBytes(8).toString('hex');
-  const start = Date.now();
-  while (!(await kv.setNx(lockKey(sid), token, LOCK_MS))) {
-    if (Date.now() - start > LOCK_WAIT_MS) throw new Error('This scene is busy. Try again in a moment.');
-    await sleep(80);
-  }
-  try {
-    return await fn();
-  } finally {
-    if ((await kv.get(lockKey(sid))) === token) await kv.del(lockKey(sid));
-  }
-}
+// Blender's poll is also its "I am running" signal. While a long job holds the project it is answered without
+// the lock (see the handler), and its sign of life is kept here because the project itself cannot be saved then.
+const blenderSeenKey = (sid: string) => `voicecad:blenderseen:${sid}`;
+const BLENDER_SEEN_TTL_S = 60;
+const BLENDER_SEEN_FRESH_MS = 20_000; // same as BLENDER_ALIVE_MS in server/store.ts
 
 async function loadStore(sid: string): Promise<{ store: SceneStore; raw: string | null }> {
   const raw = await kv.get(sceneKey(sid));
@@ -173,6 +124,11 @@ async function streamEvents(sid: string, req: IncomingMessage, res: ServerRespon
       const state = store.getState();
       const seen = state.mcp.lastHeartbeatAt;
       if (state.mcp.clientName === URL_CLIENT && seen && Date.now() - seen < URL_LINK_MS) state.mcp.processAlive = true;
+      // Blender has been here but looks gone: it may only be waiting out a long job (see blenderSeenKey).
+      if (!state.blender.connected && state.blender.lastSeenAt) {
+        const at = Number(await kv.get(blenderSeenKey(sid)));
+        if (at && Date.now() - at < BLENDER_SEEN_FRESH_MS) state.blender = { ...state.blender, connected: true, lastSeenAt: at };
+      }
       res.write(`data: ${JSON.stringify({ type: 'state', state: { ...state, ai } })}\n\n`);
     }
     await sleep(EVENTS_POLL_MS);
@@ -199,13 +155,24 @@ function readBody(req: IncomingMessage): Promise<unknown> {
 
 /** VoiceOS by URL: a stateless MCP endpoint per scene. Its tools call this scene's own API. */
 async function handleMcp(sid: string, base: string, req: IncomingMessage, res: ServerResponse) {
-  await withLock(sid, async () => {
-    const { store, raw } = await loadStore(sid);
-    store.mcpHeartbeat(URL_CLIENT);
-    const next = store.serialize();
-    if (next !== raw) await kv.set(sceneKey(sid), next, SCENE_TTL_S);
-  });
-  const body = req.method === 'POST' ? await readBody(req) : undefined;
+  // This endpoint answers each request on its own and has nothing to push later. A GET here asks for a stream
+  // that would stay open and silent until the platform killed it minutes later; VoiceOS saw that as its
+  // connection dying, again and again. The protocol's answer for "no stream offered" is 405.
+  if (req.method !== 'POST') {
+    res.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null }));
+  }
+  try {
+    await withLock(sid, async () => {
+      const { store, raw } = await loadStore(sid);
+      store.mcpHeartbeat(URL_CLIENT);
+      const next = store.serialize();
+      if (next !== raw) await kv.set(sceneKey(sid), next, SCENE_TTL_S);
+    }, HEARTBEAT_WAIT_MS);
+  } catch (e) {
+    if (!(e instanceof LockBusy)) throw e; // busy project: skip the status update, still answer VoiceOS
+  }
+  const body = await readBody(req);
   const server = createVoicecadMcp(base, (...a) => console.log('[voicecad-mcp]', ...a));
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => { void transport.close(); void server.close(); });
@@ -276,7 +243,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     if (path === 'events') return await streamEvents(sid, req, res);
 
-    await withLock(sid, async () => {
+    const blenderPoll = path === 'blender/scene' && req.method === 'GET';
+    const work = async () => {
       const { store, raw } = await loadStore(sid);
       const notices = await runApp(sid, store, req, res);
       const next = store.serialize();
@@ -288,7 +256,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         const list = [...prior.filter((p) => now - p.at < NOTICE_TTL_S * 1000), ...notices.map((n, i) => ({ at: now + i / 1000, n }))];
         await kv.set(noticeKey(sid), JSON.stringify(list.slice(-20)), NOTICE_TTL_S);
       }
-    });
+    };
+    try {
+      await withLock(sid, work, blenderPoll ? BLENDER_POLL_WAIT_MS : LOCK_WAIT_MS);
+    } catch (e) {
+      if (!(blenderPoll && e instanceof LockBusy)) throw e;
+      // A long job has the project. Give Blender the last saved scene (nothing is written) and note that it is alive.
+      // The note is written first: once the answer has gone out the platform may pause this function.
+      await kv.set(blenderSeenKey(sid), String(Date.now()), BLENDER_SEEN_TTL_S);
+      const { store } = await loadStore(sid);
+      await runApp(sid, store, req, res);
+    }
   } catch (e) {
     console.error('[voicecad] hosted request failed', e);
     if (!res.headersSent) json(res, 503, { ok: false, message: e instanceof Error ? e.message : 'Request failed' });
