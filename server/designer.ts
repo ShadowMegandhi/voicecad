@@ -162,8 +162,35 @@ export function aiConfigured(): boolean {
   return Boolean(OPENROUTER_KEY || ANTHROPIC_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
 }
 
-export function toCommand(d: Design): Command {
+/** Words in the user's request that mean they asked for that material themselves. */
+const NAMED: Record<string, RegExp> = {
+  metal: /\b(metal|metallic|steel|alumini?um|chrome|iron|brass|copper|titanium|vibranium)\b/i,
+  glass: /\b(glass|transparent|see[- ]through|clear)\b/i,
+};
+/** A colour with a clear hue (not white, grey or black): the kind of colour a metal or glass surface distorts. */
+function vivid(hex: string | null | undefined): boolean {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex?.trim() ?? '');
+  if (!m) return false;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+  return Math.max(r, g, b) - Math.min(r, g, b) > 60;
+}
+/**
+ * The model likes to call a whole painted object "metal" (a red, white and blue shield), which draws its
+ * colours as tinted chrome on the website and in Blender. Unless the user asked for metal or glass in their own
+ * words, a design that has vividly coloured parts in that material loses it, so every colour is shown exactly.
+ * A grey steel desk frame, or anything the user named, keeps its material.
+ */
+function materialsToDrop(d: Design, request: string): Set<string> {
+  const drop = new Set<string>();
+  for (const name of Object.keys(NAMED)) {
+    if (!NAMED[name].test(request) && d.parts.some((p) => p.material === name && vivid(p.color))) drop.add(name);
+  }
+  return drop;
+}
+
+export function toCommand(d: Design, request = ''): Command {
   const opt = (v: number | null) => (v === null ? undefined : v);
+  const drop = materialsToDrop(d, request);
   return {
     type: 'assembly',
     name: d.name,
@@ -174,7 +201,7 @@ export function toCommand(d: Design): Command {
       x: p.x, y: p.y, z: p.z,
       rotation: { x: p.rotation_x, y: p.rotation_y, z: p.rotation_z },
       color: p.color ?? undefined,
-      material: p.material ?? undefined,
+      material: p.material && !drop.has(p.material) ? p.material : undefined,
     })),
     overall: { width: opt(d.overall.width), height: opt(d.overall.height), depth: opt(d.overall.depth) },
     // Lead with what Claude saw in the picture, so the user can tell at a glance whether it read it correctly.
@@ -221,7 +248,7 @@ export async function design(
     if (draft.status === 'clarify') {
       return { kind: 'clarify', message: draft.clarification.trim() || 'Please describe the object and its size.' };
     }
-    const command = toCommand(draft);
+    const command = toCommand(draft, request);
     const error = check(command);
     if (!error) return { kind: 'command', command, attempts: attempt };
     lastError = error;
