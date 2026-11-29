@@ -178,6 +178,8 @@ function Solid({ o, selected, candidate, deleting, inert, blenderKey }: {
         receiveShadow
         // While drawing, clicks pass through to the ground so a point can be placed anywhere.
         onClick={inert ? undefined : (e) => {
+          // Turning the camera with the cursor on a part is a drag, not a click: it must not change the selection.
+          if (e.delta > 4) return;
           e.stopPropagation();
           const n = e.nativeEvent;
           void api.select(o.id, n.shiftKey || n.metaKey || n.ctrlKey); // modifier-click adds to the selection

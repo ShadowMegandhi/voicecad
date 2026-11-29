@@ -80,7 +80,7 @@ const DesignSchema = z.object({
     rotation_z: z.number(),
     color: z.string().nullable().describe('#rrggbb. With a reference picture: REQUIRED for every part — the colour of that area in the picture. Without a picture: the natural colour of the part if the user named one or it matters, else null.'),
     material: z.enum(['plastic', 'metal', 'wood', 'glass', 'rubber', 'concrete']).nullable().optional()
-      .describe('What the part is made of, when the user names it or the object is plainly made of it (a wooden desk top, a glass window pane, a rubber tyre). Blender renders it with a real textured material. null when unknown or when you are only guessing, and for costumes, skin or fabric. Still give the colour: the material keeps it.'),
+      .describe('What the part is made of, when the user names it or the object is plainly made of it (a wooden desk top, a glass window pane, a rubber tyre). Blender renders it with a real textured material. null when unknown or when you are only guessing, for costumes, skin or fabric, and for anything PAINTED or brightly coloured (a red and blue shield, a yellow toy, a car body): metal and glass change how a colour is drawn, so a part whose colour matters gets its colour and no material. Still give the colour: the material keeps it.'),
   })),
   overall: z.object({ width: num, height: num, depth: num })
     .describe('Overall sizes the USER explicitly stated, converted to mm. null for any they did not state.'),

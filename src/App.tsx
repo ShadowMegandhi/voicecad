@@ -121,9 +121,15 @@ export default function App() {
   const openRef = useRef({ menu, draw });
   openRef.current = { menu, draw };
   useEffect(() => {
+    // Enter in a size or name field commits it and leaves the field. A Backspace straight after that is the
+    // user still correcting their typing, not a request to delete the object (the Delete key still deletes).
+    let leftField = false;
+    const onFocusOut = (e: FocusEvent) => { if (isTyping(e.target)) leftField = true; };
+    const onPointer = () => { leftField = false; };
     const onKey = (e: KeyboardEvent) => {
       const st = stateRef.current;
       const typing = isTyping(e.target);
+      if (e.key !== 'Backspace') leftField = false;
       const modal = document.querySelector('.scrim') !== null;
       if (e.key === 'Escape') {
         // Escape backs out of one thing at a time: an open menu or drawing first, then the selection.
@@ -149,6 +155,7 @@ export default function App() {
       if (mod && key === 'd') return onSelection((fresh) => duplicateSelection(fresh, notify));
       if (mod || e.altKey) return;
       // Delete, and Backspace — the key labelled "delete" on Mac and many laptop keyboards.
+      if (e.key === 'Backspace' && leftField) return;
       if (e.key === 'Delete' || e.key === 'Backspace') return onSelection((fresh) => deleteSelection(fresh, notify));
       if (e.key === 'F2') {
         return once(() => {
@@ -162,7 +169,13 @@ export default function App() {
       if (e.key === '?') return once(() => setShortcuts(true));
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('focusout', onFocusOut);
+    window.addEventListener('pointerdown', onPointer, true);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('focusout', onFocusOut);
+      window.removeEventListener('pointerdown', onPointer, true);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
