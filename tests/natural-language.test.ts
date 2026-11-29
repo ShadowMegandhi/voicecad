@@ -87,7 +87,7 @@ describe('plain-language requests, AI designer on (stand-in model)', () => {
   });
 
   it('a draft with a shape that does not exist is rejected and nothing is built', async () => {
-    const { store, say, close } = await serve(async () => rocket('torus'));
+    const { store, say, close } = await serve(async () => rocket('tesseract'));
     const r = await say('build a toy rocket');
     expect(r.ok).toBe(false);
     expect(store.getState().objects).toHaveLength(0);

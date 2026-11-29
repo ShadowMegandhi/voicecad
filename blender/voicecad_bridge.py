@@ -39,7 +39,7 @@ from mathutils import Matrix, Vector
 COLLECTION = "VoiceCAD"
 PREVIEW_ID = "__preview__"
 # Shapes this add-on can build. Keep in step with `blender: true` in shared/shapes.ts.
-BLENDER_SHAPES = ("box", "cylinder", "sphere", "monkey", "cone", "pyramid", "wedge", "ellipsoid", "import", "capsule", "hemisphere", "prism")
+BLENDER_SHAPES = ("box", "cylinder", "sphere", "monkey", "cone", "pyramid", "wedge", "ellipsoid", "import", "capsule", "hemisphere", "prism", "star")
 SUZANNE_HEIGHT = 1.96875  # bounding-box height of bmesh's monkey, in Blender units
 CYAN = (0.13, 0.83, 0.93, 1.0)
 RED = (0.96, 0.25, 0.37, 1.0)
@@ -68,6 +68,8 @@ def extents(data):
     """Unrotated size along VoiceCAD X, Y, Z in mm."""
     d = data["dimensions"]
     shape = data["shape"]
+    if isinstance(data.get("extents"), dict):
+        return data["extents"]  # catalogue shape: VoiceCAD sends its exact size
     if shape == "box":
         return {"x": d["width"], "y": d["height"], "z": d["depth"]}
     if shape == "cylinder":
@@ -83,9 +85,103 @@ def extents(data):
         return {"x": d["diameter"], "y": d["diameter"] / 2, "z": d["diameter"]}
     if shape == "prism":
         return {"x": 0.8660254037844386 * d["diameter"], "y": d["height"], "z": d["diameter"]}
+    if shape == "star":
+        return {"x": d["diameter"] * math.sin(2 * math.pi / 5), "y": d["height"], "z": d["diameter"] / 2 * (1 + math.cos(math.pi / 5))}
     if shape in ("pyramid", "wedge", "ellipsoid", "import"):
         return {"x": d["width"], "y": d["height"], "z": d["depth"]}
     raise ValueError("Unsupported shape: %r" % shape)
+
+
+TURN_SEGMENTS = 48  # same as shared/shapeKit.ts
+
+
+def kit_mesh(build):
+    """A catalogue shape as (vertices, faces, smooth) in VoiceCAD coordinates, centred on its bounding box.
+    Mirrors kitMesh() in shared/shapeKit.ts: an outline with a thickness, a cross-section with a length, a
+    profile turned about the vertical axis, or a ready mesh. No Blender calls, so it can be checked on its own."""
+    kind = build["kind"]
+    verts, faces = [], []
+    if kind in ("slab", "bar"):
+        outline = [p for i, p in enumerate(build["outline"])
+                   if math.hypot(p[0] - build["outline"][i - 1][0], p[1] - build["outline"][i - 1][1]) > 1e-9]
+        n = len(outline)
+        half = (build["thickness"] if kind == "slab" else build["length"]) / 2
+        place = (lambda x, z, w: [x, w, z]) if kind == "slab" else (lambda x, y, w: [x, y, w])
+        verts = [place(p[0], p[1], half) for p in outline] + [place(p[0], p[1], -half) for p in outline]
+        faces = [list(range(n)), [2 * n - 1 - i for i in range(n)]]
+        for i in range(n):
+            j = (i + 1) % n
+            faces.append([i, n + i, n + j, j])
+    elif kind == "turn":
+        profile = build["profile"]
+        sweep = build.get("sweep") or 360
+        full = sweep >= 360
+        steps = TURN_SEGMENTS if full else max(1, round(TURN_SEGMENTS * sweep / 360))
+        rings = steps if full else steps + 1
+        index = [[0] * len(profile) for _ in range(rings)]
+        for i, (r, y) in enumerate(profile):
+            on_axis = abs(r) < 1e-9
+            pole = -1
+            for k in range(rings):
+                if on_axis and pole >= 0:
+                    index[k][i] = pole
+                    continue
+                a = k * sweep * math.pi / (180 * steps)
+                index[k][i] = len(verts)
+                if on_axis:
+                    pole = len(verts)
+                verts.append([r * math.cos(a), y, r * math.sin(a)])
+
+        def unique(seq):
+            out = []
+            for v in seq:
+                if v not in out:
+                    out.append(v)
+            return out
+
+        for k in range(steps):
+            a, b = index[k], index[(k + 1) % rings]
+            for i in range(len(profile) - 1):
+                quad = unique([a[i], a[i + 1], b[i + 1], b[i]])
+                if len(quad) >= 3:
+                    faces.append(quad)
+        if not full:
+            first, last = unique(index[0]), unique(index[rings - 1])
+            if len(first) >= 3:
+                faces.append(list(reversed(first)))
+                faces.append(last)
+    elif kind == "mesh":
+        verts = [list(v) for v in build["vertices"]]
+        faces = [list(f) for f in build["faces"]]
+    else:
+        raise ValueError("Unsupported shape description: %r" % kind)
+    lo = [min(v[k] for v in verts) for k in range(3)]
+    hi = [max(v[k] for v in verts) for k in range(3)]
+    verts = [[v[k] - (lo[k] + hi[k]) / 2 for k in range(3)] for v in verts]
+    smooth = True if kind == "turn" else bool(build.get("smooth"))
+    return verts, faces, smooth
+
+
+def build_kit(mesh, build):
+    """NOT YET RUN IN BLENDER. Build a catalogue shape from the description VoiceCAD sent (see kit_mesh)."""
+    verts, faces, smooth = kit_mesh(build)
+    bm = bmesh.new()
+    made = [bm.verts.new((v[0], -v[2], v[1])) for v in verts]  # VoiceCAD (x, y, z) -> Blender (x, -z, y)
+    for f in faces:
+        try:
+            bm.faces.new([made[i] for i in f])
+        except ValueError:
+            pass  # a repeated face (zero-size detail): leave it out
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for face in bm.faces:
+        face.smooth = smooth
+    if smooth:
+        for edge in bm.edges:  # keep real corners crisp: only gentle bends are shaded smooth
+            if len(edge.link_faces) == 2 and edge.calc_face_angle(0.0) > 0.6:
+                edge.smooth = False
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
 
 
 def build_mesh(mesh, data):
@@ -94,6 +190,9 @@ def build_mesh(mesh, data):
     shape = data["shape"]
     if shape == "import":
         build_import_mesh(mesh, data)
+        return
+    if data.get("build"):
+        build_kit(mesh, data["build"])
         return
     bm = bmesh.new()
     if shape == "box":
@@ -136,6 +235,28 @@ def build_mesh(mesh, data):
     elif shape == "prism":
         # Hexagonal bar. In VoiceCAD its corners lie along Z (Blender Y); across the flats is X.
         bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=6, radius1=d["diameter"] / 2, radius2=d["diameter"] / 2, depth=d["height"])
+    elif shape == "star":
+        # NOT YET RUN IN BLENDER. Flat five-point star, thickness along Blender Z. Same outline as shared/shapes.ts
+        # (starOutline): one tip along VoiceCAD -Z, which is Blender +Y; centred on its bounding box.
+        R = d["diameter"] / 2
+        inner = math.sin(math.pi / 10) / math.sin(3 * math.pi / 10)
+        shift = R * (1 - math.cos(math.pi / 5)) / 2
+        h = d["height"] / 2
+        ring = []
+        for i in range(10):
+            r = R if i % 2 == 0 else R * inner
+            a = i * math.pi / 5
+            ring.append((-r * math.sin(a), r * math.cos(a) - shift))  # (X, -Z)
+        top = [bm.verts.new((x, y, h)) for x, y in ring]
+        bottom = [bm.verts.new((x, y, -h)) for x, y in ring]
+        centre_top = bm.verts.new((0.0, -shift, h))
+        centre_bottom = bm.verts.new((0.0, -shift, -h))
+        for i in range(10):
+            j = (i + 1) % 10
+            bm.faces.new((centre_top, top[i], top[j]))        # a star is not convex: fan it from the centre
+            bm.faces.new((centre_bottom, bottom[j], bottom[i]))
+            bm.faces.new((top[i], bottom[i], bottom[j], top[j]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     elif shape in ("pyramid", "wedge"):
         # Blender axes here: X = width, Y = depth, Z = height (same mapping as the box above).
         x, y, z = d["width"] / 2, d["depth"] / 2, d["height"] / 2
@@ -656,12 +777,12 @@ def apply_scene(payload, scene=None):
     existing = {o["voicecad_id"]: o for o in col.objects if "voicecad_id" in o}
     keep = set()
     for data in payload["objects"]:
-        if data["shape"] not in BLENDER_SHAPES:
+        if data["shape"] not in BLENDER_SHAPES and not data.get("build"):
             continue  # web-only shape: skipped (and removed below if it was here), never substituted
         sync_object(col, existing, data)
         keep.add(data["id"])
     for data in payload.get("previews", []):
-        if data["shape"] not in BLENDER_SHAPES:
+        if data["shape"] not in BLENDER_SHAPES and not data.get("build"):
             continue
         sync_object(col, existing, data, preview=True)
         keep.add(PREVIEW_ID + data["id"])

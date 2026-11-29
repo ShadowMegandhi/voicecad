@@ -4,10 +4,12 @@
 //
 // Rules: every listed parameter is required and editable; nothing is defaulted for voice or typed
 // commands. `volume` / `area` are exact closed forms, or null when no exact formula exists (never a guess).
+import { KIT_SHAPES } from './kitShapes';
+import type { Build } from './shapeKit';
 import { SUZANNE_EXTENTS } from './suzanne';
 import type { Dimensions, DimKey, Vec3 } from './types';
 
-export type ShapeCategory = 'Basic' | 'Advanced' | 'Organic';
+export type ShapeCategory = 'Basic' | 'Advanced' | 'Flat' | 'Profile' | 'Turned' | 'Solid' | 'Organic';
 
 export interface ShapeDef {
   label: string;
@@ -25,10 +27,30 @@ export interface ShapeDef {
   check?(d: Dimensions): string | null;
   /** True when blender/voicecad_bridge.py has a matching builder. False = web only, and labelled so. */
   blender: boolean;
+  /** Kit shapes only (shared/kitShapes.ts): the solid as an outline, profile or mesh. Blender builds from it too. */
+  build?(d: Dimensions): Build;
 }
 
 const PI = Math.PI;
 const HEX = (3 * Math.sqrt(3)) / 2; // area of a regular hexagon with circumradius 1
+/** Five-point star (regular pentagram outline): inner corner radius as a fraction of the tip radius. */
+export const STAR_INNER = Math.sin(PI / 10) / Math.sin((3 * PI) / 10); // 0.381966…
+/**
+ * Outline of the star for tip radius R, as [x, z] pairs, counter-clockwise seen from above (+Y), already centred
+ * on its bounding box. One tip points along −Z, so rotation_x = 90 stands the star upright with that tip up.
+ */
+export function starOutline(R: number): [number, number][] {
+  const shift = (R * (1 - Math.cos(PI / 5))) / 2; // tips reach −R and +R·cos 36° along Z before centring
+  const pts: [number, number][] = [];
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? R : R * STAR_INNER;
+    const a = (i * PI) / 5;
+    pts.push([-r * Math.sin(a), -r * Math.cos(a) + shift]);
+  }
+  return pts;
+}
+const STAR_AREA = 5 * STAR_INNER * Math.sin(PI / 5); // area for tip radius 1
+const STAR_EDGE = Math.sqrt(1 + STAR_INNER ** 2 - 2 * STAR_INNER * Math.cos(PI / 5)); // one of its 10 edges
 
 export const SHAPE_DEFS = {
   box: {
@@ -103,6 +125,14 @@ export const SHAPE_DEFS = {
     volume: (d) => HEX * (d.diameter! / 2) ** 2 * d.height!,
     area: (d) => 2 * HEX * (d.diameter! / 2) ** 2 + 6 * (d.diameter! / 2) * d.height!,
   },
+  star: {
+    label: 'Star', category: 'Advanced', description: 'Flat five-point star with a thickness, like a badge or emblem.', dims: ['diameter', 'height'],
+    hint: 'diameter across the tips, thickness (Y). It lies flat; rotation_x = 90 stands it upright with one tip pointing up', blender: true,
+    extents: (d) => ({ x: d.diameter! * Math.sin((2 * PI) / 5), y: d.height!, z: (d.diameter! / 2) * (1 + Math.cos(PI / 5)) }),
+    volume: (d) => STAR_AREA * (d.diameter! / 2) ** 2 * d.height!,
+    area: (d) => 2 * STAR_AREA * (d.diameter! / 2) ** 2 + 10 * STAR_EDGE * (d.diameter! / 2) * d.height!,
+  },
+  ...KIT_SHAPES,
   monkey: {
     label: 'Monkey', category: 'Organic', description: 'Suzanne, the Blender test mesh. Free-form: only its height is a parameter.', dims: ['height'],
     hint: 'overall height (Y)', blender: true,
@@ -128,11 +158,52 @@ export const CREATABLE_SHAPES = (Object.keys(SHAPE_DEFS) as (keyof typeof SHAPE_
 export type Shape = keyof typeof SHAPE_DEFS;
 export const SHAPES = Object.keys(SHAPE_DEFS) as Shape[];
 export const shapeDef = (shape: Shape): ShapeDef => SHAPE_DEFS[shape];
-export const SHAPE_CATEGORIES: readonly ShapeCategory[] = ['Basic', 'Advanced', 'Organic'];
+export const SHAPE_CATEGORIES: readonly ShapeCategory[] = ['Basic', 'Advanced', 'Flat', 'Profile', 'Turned', 'Solid', 'Organic'];
+/** The kit description of a shape for these sizes, or null for the hand-built primitives. */
+export const shapeBuild = (shape: Shape, d: Dimensions): Build | null => (SHAPE_DEFS[shape] as ShapeDef).build?.(d) ?? null;
 
 /** Spoken / typed names that map to a registry key ("hex prism" → "prism"). Longest first. */
 export const SHAPE_ALIASES: readonly [RegExp, Shape][] = [
   [/\b(?:hexagonal|hexagon|hex) prism\b/g, 'prism'],
+  [/\b(?:five|5)[- ]point(?:ed)? star\b/g, 'star'],
+  [/\b(?:four|4)[- ]point(?:ed)? star\b/g, 'fourstar'],
+  [/\b(?:six|6)[- ]point(?:ed)? star\b/g, 'hexagram'],
+  [/\b(?:star ?burst|sun ?burst)\b/g, 'burst'],
+  [/\b(?:half|semi) ?(?:disc|disk|circle)\b/g, 'halfdisc'],
+  [/\bquarter (?:disc|disk|circle)\b/g, 'quarterdisc'],
+  [/\bpie slice\b/g, 'pie'],
+  [/\b(?:half ring|horseshoe)\b/g, 'halfring'],
+  [/\b(?:lightning bolt|bolt of lightning)\b/g, 'lightning'],
+  [/\b(?:tear ?drop|map pin)\b/g, 'teardrop'],
+  [/\b(?:ellipse|elliptical cylinder)\b/g, 'oval'],
+  [/\b(?:stadium|rounded slot)\b/g, 'slot'],
+  [/\brounded (?:box|block|cube|rectangle)\b/g, 'roundedbox'],
+  [/\b(?:triangular prism|triangle prism)\b/g, 'roof'],
+  [/\b(?:trapezoid(?:al)? (?:bar|prism)|trapezium)\b/g, 'trapezoid'],
+  [/\b(?:l[- ]?(?:beam|profile|bracket|section)|angle (?:bar|iron|profile))\b/g, 'angle'],
+  [/\bt[- ]?(?:beam|profile|section)\b/g, 'tee'],
+  [/\b(?:u[- ]?(?:beam|profile|section|channel))\b/g, 'channel'],
+  [/\b(?:i[- ]beam|h[- ]beam|i[- ]?profile)\b/g, 'ibeam'],
+  [/\b(?:staircase|steps)\b/g, 'stairs'],
+  [/\bquarter round\b/g, 'quarterround'],
+  [/\bhalf round\b/g, 'halfround'],
+  [/\b(?:donut|doughnut|o[- ]ring)\b/g, 'torus'],
+  [/\b(?:pipe|hollow cylinder|sleeve|washer)\b/g, 'tube'],
+  [/\b(?:truncated cone|cone frustum)\b/g, 'frustum'],
+  [/\b(?:rain ?drop|water drop|droplet)\b/g, 'drop'],
+  [/\b(?:nose cone)\b/g, 'paraboloid'],
+  [/\b(?:double cone|spinning top)\b/g, 'bicone'],
+  [/\b(?:half|semi) ?cylinder\b/g, 'halfcylinder'],
+  [/\bquarter cylinder\b/g, 'quartercylinder'],
+  [/\bhalf cone\b/g, 'halfcone'],
+  [/\b(?:half (?:torus|donut|doughnut))\b/g, 'halftorus'],
+  [/\b(?:half (?:tube|pipe)|gutter)\b/g, 'halftube'],
+  [/\bquarter sphere\b/g, 'quartersphere'],
+  [/\b(?:sphere|ball) wedge\b/g, 'wedgesphere'],
+  [/\b(?:gem|double pyramid|bipyramid)\b/g, 'crystal'],
+  [/\b(?:truncated pyramid|pyramid frustum)\b/g, 'podium'],
+  [/\b(?:coil spring|coil|helix)\b/g, 'spring'],
+  [/\b(?:d20|twenty[- ]sided die)\b/g, 'icosahedron'],
   [/\b(?:half sphere|dome)\b/g, 'hemisphere'],
   [/\b(?:ramp)\b/g, 'wedge'],
   [/\b(?:pill)\b/g, 'capsule'],

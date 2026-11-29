@@ -1,7 +1,7 @@
 // Authoritative scene store + command engine.
 // Every mutation — voice (MCP), typed text or manual UI — goes through execute()/confirm().
 import * as THREE from 'three';
-import { CREATABLE_SHAPES, shapeDef } from '../shared/shapes';
+import { CREATABLE_SHAPES, shapeBuild, shapeDef } from '../shared/shapes';
 import { DEFAULT_COLOR, parseColor } from '../shared/colors';
 import { MATERIAL_PRESETS, cleanAppearance, materialPreset, parseMaterial, resolveLook } from '../shared/materials';
 import { deletingIdsOf, ghostsOf } from '../shared/pending';
@@ -47,6 +47,12 @@ function blenderLook(o: CadObject) {
     clearcoat: l.clearcoat, clearcoatRoughness: l.clearcoatRoughness, emissive: l.emissive,
     texture: l.texture, textureScale: l.textureScale,
   };
+}
+
+/** Catalogue shapes are sent to Blender as their kit description, so the add-on needs no builder per shape. */
+function kitForBlender(o: Pick<CadObject, 'shape' | 'dimensions'>): { build?: unknown; extents?: Vec3 } {
+  const build = shapeBuild(o.shape, o.dimensions);
+  return build ? { build, extents: extents(o.shape, o.dimensions) } : {};
 }
 
 export class SceneStore {
@@ -401,6 +407,7 @@ export class SceneStore {
       units: 'mm',
       objects: this.objects.map((o) => ({
         ...o,
+        ...kitForBlender(o),
         // The resolved surface, so Blender builds the same material without its own preset table.
         ...(o.material || o.appearance ? { look: blenderLook(o) } : {}),
         pendingDelete: deleting.has(o.id),
@@ -408,7 +415,7 @@ export class SceneStore {
         // Ask Blender to send back the finished mesh when only Blender can build it and we don't have it yet.
         wantMesh: needsBlenderMesh(o) && this.blenderMeshes?.[o.id] !== meshKey(o),
       })),
-      previews: ghostsOf(p),
+      previews: ghostsOf(p).map((o) => ({ ...o, ...kitForBlender(o) })),
       exports: (this.exports ?? []).filter((j) => j.status === 'waiting'),
       blends: blending,
     });

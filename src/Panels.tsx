@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, ArrowRight, Ban, Box, Check, ChevronDown, ChevronRight, Circle, CircleDot, Clock, Cone, Copy, Cylinder, Egg, Folder, Group, Hexagon, Info, Package, Pill, Plus, Pyramid, Replace, ShieldCheck, Smile, Sparkles, Sunrise, Trash2, TriangleRight, Ungroup, X,
+  AlertTriangle, ArrowRight, Ban, Box, Check, ChevronDown, ChevronRight, Circle, CircleDot, Clock, Cog, Cone, Copy, Cylinder, Egg, Folder, Group, Heart, Hexagon, Info, Package, Pill, Plus, Pyramid, Replace, ShieldCheck, Shapes, Smile, Sparkles, Star, Sunrise, Trash2, TriangleRight, Ungroup, X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DIM_KEYS, aabbHalf, surfaceArea, volume } from '../shared/geometry';
@@ -13,10 +13,16 @@ import { MaterialSection } from './MaterialPanel';
 import { fmt } from '../shared/units';
 import { api } from './api';
 
-export const SHAPE_ICON: Record<Shape, typeof Box> = {
+const NAMED_ICON: Partial<Record<Shape, typeof Box>> = {
   box: Box, cylinder: Cylinder, sphere: Circle, cone: Cone, pyramid: Pyramid, wedge: TriangleRight, ellipsoid: Egg,
-  hemisphere: Sunrise, capsule: Pill, prism: Hexagon, monkey: Smile, import: Package,
+  hemisphere: Sunrise, capsule: Pill, prism: Hexagon, star: Star, monkey: Smile, import: Package,
+  fourstar: Star, hexagram: Star, burst: Star, heart: Heart, torus: Circle, tube: Cylinder, gear: Cog, arrow: ArrowRight,
 };
+/** One icon per shape family for the catalogue shapes that have no icon of their own. */
+const FAMILY_ICON: Record<string, typeof Box> = { Flat: Shapes, Profile: Shapes, Turned: Shapes, Solid: Shapes };
+export const SHAPE_ICON = Object.fromEntries(
+  (Object.keys(SHAPE_DEFS) as Shape[]).map((k) => [k, NAMED_ICON[k] ?? FAMILY_ICON[SHAPE_DEFS[k].category] ?? Box]),
+) as Record<Shape, typeof Box>;
 const STATUS_ICON: Record<HistoryEntry['status'], typeof Box> = {
   committed: Check, pending: Clock, cancelled: Ban, replaced: Replace, rejected: AlertTriangle, info: Info,
 };
