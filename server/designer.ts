@@ -80,7 +80,7 @@ const DesignSchema = z.object({
     rotation_z: z.number(),
     color: z.string().nullable().describe('#rrggbb. With a reference picture: REQUIRED for every part — the colour of that area in the picture. Without a picture: the natural colour of the part if the user named one or it matters, else null.'),
     material: z.enum(['plastic', 'metal', 'wood', 'glass', 'rubber', 'concrete']).nullable().optional()
-      .describe('What the part is made of, when the user names it or the object is plainly made of it (a wooden desk top, a glass window pane, a rubber tyre). Blender renders it with a real textured material. null when unknown or when you are only guessing, for costumes, skin or fabric, and for anything PAINTED or brightly coloured (a red and blue shield, a yellow toy, a car body): metal and glass change how a colour is drawn, so a part whose colour matters gets its colour and no material. Still give the colour: the material keeps it.'),
+      .describe('What the part is made of, when the user names it or the object is plainly made of it (a wooden desk top, a glass window pane, a rubber tyre). Blender renders it with a real textured material. null when unknown or when you are only guessing, and for costumes, skin or fabric. Use metal or glass ONLY when the user names that material in their request; otherwise give the part its colour (a grey for steel, a pale blue for glass) and no material. Still give the colour: the material keeps it.'),
   })),
   overall: z.object({ width: num, height: num, depth: num })
     .describe('Overall sizes the USER explicitly stated, converted to mm. null for any they did not state.'),
@@ -169,23 +169,16 @@ const NAMED: Record<string, RegExp> = {
   metal: /\b(metal|metallic|steel|alumini?um|chrome|iron|brass|copper|titanium|vibranium)\b/i,
   glass: /\b(glass|transparent|see[- ]through|clear)\b/i,
 };
-/** A colour with a clear hue (not white, grey or black): the kind of colour a metal or glass surface distorts. */
-function vivid(hex: string | null | undefined): boolean {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex?.trim() ?? '');
-  if (!m) return false;
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
-  return Math.max(r, g, b) - Math.min(r, g, b) > 60;
-}
 /**
- * The model likes to call a whole painted object "metal" (a red, white and blue shield), which draws its
- * colours as tinted chrome on the website and in Blender. Unless the user asked for metal or glass in their own
- * words, a design that has vividly coloured parts in that material loses it, so every colour is shown exactly.
- * A grey steel desk frame, or anything the user named, keeps its material.
+ * Metal and glass change how a colour is drawn (tinted chrome, see-through), and the model likes to assume them:
+ * a painted shield became "metal", a ceramic mug "glass". The owner wants flat, exact colours by default, so a
+ * design keeps metal or glass only when the user asked for it in their own words. Wood, plastic, rubber and
+ * concrete do not distort the colour and are left as the model chose.
  */
 function materialsToDrop(d: Design, request: string): Set<string> {
   const drop = new Set<string>();
   for (const name of Object.keys(NAMED)) {
-    if (!NAMED[name].test(request) && d.parts.some((p) => p.material === name && vivid(p.color))) drop.add(name);
+    if (!NAMED[name].test(request) && d.parts.some((p) => p.material === name)) drop.add(name);
   }
   return drop;
 }

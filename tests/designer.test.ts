@@ -97,8 +97,9 @@ describe('assumed materials on painted designs', () => {
     expect(materials(toCommand(shield, 'design a Captain America shield'))).toEqual([undefined, undefined, undefined]);
     expect(materials(toCommand(shield, 'design a metal Captain America shield'))).toEqual(['metal', 'metal', 'metal']);
   });
-  it('grey metal legs and a wooden top keep their materials', () => {
+  it('metal is kept only when the user names it; wood is left alone', () => {
     const desk = draft([part('top', '#a0703f', 'wood'), part('leg', '#8e949c', 'metal')]);
-    expect(materials(toCommand(desk, 'make me a desk'))).toEqual(['wood', 'metal']);
+    expect(materials(toCommand(desk, 'make me a desk'))).toEqual(['wood', undefined]);
+    expect(materials(toCommand(desk, 'make me a desk with a wooden top and steel legs'))).toEqual(['wood', 'metal']);
   });
 });
